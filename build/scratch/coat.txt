@@ -1,0 +1,12 @@
+6000 move 310 215
+8000 click 310 215
+14000 shot c_coat
+15000 move 268 200
+16000 click 268 200
+20000 shot c_left
+21000 key 0x1b
+24000 shot c_back
+25000 move 365 200
+26000 click 365 200
+30000 shot c_right
+31000 quit

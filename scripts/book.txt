@@ -1,0 +1,38 @@
+# almanac book: open, shot, drag, shot
+3000 move 310 215
+4000 click 310 215
+8000 move 320 300
+9000 click 320 300
+14000 click 535 412
+19000 click 530 415
+24000 click 456 414
+31000 move 704 692
+31300 click 704 692
+34000 shot b_open
+34500 move 450 312
+34800 click 450 312
+37000 shot b_almanac
+38000 move 500 420
+38200 down 500 420
+38400 move 470 400
+38600 move 420 380
+38800 move 380 360
+39000 move 350 340
+39300 shot b_drag
+39500 up 350 340
+41000 shot b_dropped
+42000 move 509 384
+42300 click 509 384
+45000 shot b_score
+45500 move 400 300
+45700 down 400 300
+45900 move 420 310
+46100 move 440 320
+46300 move 470 330
+46500 shot b_sdrag
+46700 up 470 330
+48500 shot b_sdropped
+49000 move 316 496
+49300 click 316 496
+51500 shot b_exit
+52000 quit

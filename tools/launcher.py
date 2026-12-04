@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Tropico recomp launcher: builds the game from the user's own copy, then starts it.
+
+Nothing of the original game is shipped. The launcher
+  1. finds the game folder (saved choice, GOG / Steam install, or the user picks it),
+  2. checks that its Tropico.EXE is the version the recipe was made for (SHA-256),
+  3. runs tools/build.py --from-recipe: the export is made from the recipe and that EXE
+     (tools/export_pcode.py), lifted to C, compiled and linked; Tropico_recomp.exe (a copy of
+     the user's EXE with its entry redirected) and tropico_core.dll go to <this folder>\\game,
+  4. writes game\\tropico_recomp.cfg (game_dir=...) and starts game\\Tropico_recomp.exe.
+The game folder itself is only read.
+
+usage: launcher.py                     window
+       launcher.py --game DIR [--build] [--play] [--rebuild]     no window"""
+import argparse, glob, hashlib, json, os, subprocess, sys, threading
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RECIPE = os.path.join(ROOT, 'tools', 'recipe', 'tropico.recipe')
+OUT = os.path.join(ROOT, 'game')
+SETTINGS = os.path.join(ROOT, 'launcher.json')
+STAMP = os.path.join(OUT, 'build_stamp.json')
+
+def recipe_sha():
+    with open(RECIPE) as f:
+        first = f.readline().split()
+    return first[1] if len(first) == 2 and first[0] == 'H' else None
+
+def file_sha(p):
+    h = hashlib.sha256()
+    with open(p, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
+    return h.hexdigest()
+
+def tree_sha():
+    """the inputs of a build that ship with the launcher: rebuilt when any of them changes"""
+    h = hashlib.sha256()
+    files = [RECIPE] + sorted(glob.glob(os.path.join(ROOT, 'runtime', '**', '*.*'), recursive=True)) + \
+            sorted(glob.glob(os.path.join(ROOT, 'tools', '*.py'))) + \
+            [os.path.join(ROOT, n) for n in ('overrides.txt', 'hooks.txt', 'tools/hle_spec.txt')]
+    for p in files:
+        if os.path.isfile(p):
+            h.update(os.path.relpath(p, ROOT).encode()); h.update(str(os.path.getsize(p)).encode())
+            h.update(str(int(os.path.getmtime(p))).encode())
+    return h.hexdigest()
+
+# ---------------------------------------------------------------- finding the game
+def candidates():
+    found = []
+    try:
+        import winreg
+        for root, key in ((winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\WOW6432Node\GOG.com\Games'),
+                          (winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\GOG.com\Games')):
+            try:
+                k = winreg.OpenKey(root, key)
+            except OSError:
+                continue
+            for i in range(winreg.QueryInfoKey(k)[0]):
+                try:
+                    g = winreg.OpenKey(k, winreg.EnumKey(k, i))
+                    name = winreg.QueryValueEx(g, 'gameName')[0]
+                    path = winreg.QueryValueEx(g, 'path')[0]
+                    if 'tropico' in name.lower(): found.append(path)
+                except OSError:
+                    pass
+        try:
+            k = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Valve\Steam')
+            steam = winreg.QueryValueEx(k, 'SteamPath')[0]
+            libs = [steam]
+            vdf = os.path.join(steam, 'steamapps', 'libraryfolders.vdf')
+            if os.path.exists(vdf):
+                import re
+                libs += [p.replace('\\\\', '\\') for p in re.findall(r'"path"\s+"([^"]+)"', open(vdf, errors='replace').read())]
+            for l in libs: found.append(os.path.join(l, 'steamapps', 'common', 'Tropico'))
+        except OSError:
+            pass
+    except ImportError:
+        pass
+    return [p for p in dict.fromkeys(os.path.normpath(p) for p in found) if os.path.exists(os.path.join(p, 'Tropico.EXE'))]
+
+def load_settings():
+    try: return json.load(open(SETTINGS))
+    except Exception: return {}
+def save_settings(s):
+    json.dump(s, open(SETTINGS, 'w'), indent=1)
+
+def check_game(d):
+    """(ok, message) for a game folder"""
+    exe = os.path.join(d, 'Tropico.EXE')
+    if not os.path.exists(exe): return False, 'No Tropico.EXE in this folder.'
+    want, have = recipe_sha(), file_sha(exe)
+    if have != want:
+        return False, ('This Tropico.EXE is a version the recomp does not support '
+                       f'(SHA-256 {have[:16]}..., expected {want[:16]}...). Use the GOG release.')
+    return True, 'Supported version of Tropico.EXE.'
+
+def is_built(d):
+    try: st = json.load(open(STAMP))
+    except Exception: return False
+    return st.get('exe') == recipe_sha() and st.get('tree') == tree_sha() and \
+        os.path.exists(os.path.join(OUT, 'Tropico_recomp.exe')) and os.path.exists(os.path.join(OUT, 'tropico_core.dll'))
+
+def build(d, log, rebuild=False):
+    """runs the build, sending its output lines to log(); returns True on success"""
+    os.makedirs(OUT, exist_ok=True)
+    py = sys.executable   # the console Python (pythonw has no standard handles of its own), without a window
+    if os.path.basename(py).lower() == 'pythonw.exe' and os.path.exists(os.path.join(os.path.dirname(py), 'python.exe')):
+        py = os.path.join(os.path.dirname(py), 'python.exe')
+    cmd = [py, '-u', os.path.join(ROOT, 'tools', 'build.py'), '--from-recipe', '--game', d, '--out', OUT]
+    if rebuild: cmd.append('--relift')
+    log('building: this takes about a minute\n')
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=ROOT,
+                         env=dict(os.environ, PYTHONUNBUFFERED='1'),
+                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    for line in p.stdout: log(line)
+    if p.wait():
+        log('build failed\n'); return False
+    with open(os.path.join(OUT, 'tropico_recomp.cfg'), 'w') as f: f.write(f'game_dir={d}\n')
+    json.dump({'exe': recipe_sha(), 'tree': tree_sha()}, open(STAMP, 'w'))
+    log('build finished\n')
+    return True
+
+def play(d):
+    with open(os.path.join(OUT, 'tropico_recomp.cfg'), 'w') as f: f.write(f'game_dir={d}\n')
+    subprocess.Popen([os.path.join(OUT, 'Tropico_recomp.exe')], cwd=OUT)
+
+# ---------------------------------------------------------------- window
+def progress_of(line):
+    """(fraction 0..1, phase text) for a line of build output, or None"""
+    import re
+    m = re.match(r'(\d+) instructions, \d+s', line)
+    if m: return 0.02 + 0.13 * int(m.group(1)) / 351141, 'Reading your Tropico.EXE'
+    if line.startswith('export '): return 0.15, 'Reading your Tropico.EXE'
+    if line.startswith('parsing'): return 0.17, 'Converting the game code'
+    m = re.match(r'\s+(\d+)/(\d+)$', line)
+    if m: return 0.25 + 0.35 * int(m.group(1)) / int(m.group(2)), 'Converting the game code'
+    if line.startswith('lift '): return 0.60, 'Compiling'
+    m = re.match(r'compiling (\d+)/(\d+)', line)
+    if m: return 0.60 + 0.35 * int(m.group(1)) / int(m.group(2)), 'Compiling'
+    if line.startswith('linked'): return 0.97, 'Finishing'
+    if line.startswith('build finished'): return 1.0, 'Ready'
+    return None
+
+def gui():
+    try:   # sharp text on high-DPI screens
+        import ctypes; ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        pass
+    import tkinter as tk
+    from tkinter import filedialog, ttk, font as tkfont
+
+    BG, CARD, FIELD, LINE = '#12151b', '#1b2029', '#232a35', '#2c3441'
+    TEXT, MUTED, ACCENT, ACCENT_HI, OK, BAD = '#eef1f6', '#8b95a5', '#ff7a45', '#ff946a', '#4cd290', '#ff5d6c'
+    s = load_settings()
+    root = tk.Tk()
+    root.title('Tropico Recomp')
+    root.configure(bg=BG)
+    root.minsize(760, 480)
+    ico = os.path.join(ROOT, 'assets', 'launcher.ico')
+    if os.path.exists(ico): root.iconbitmap(ico)
+    sc = root.winfo_fpixels('1i') / 96.0
+    root.geometry(f'{int(820 * sc)}x{int(520 * sc)}')
+    try:   # dark title bar (Windows 10 20H1+ / 11)
+        import ctypes
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        v = ctypes.c_int(1)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(v), 4)
+    except Exception:
+        pass
+    fam = 'Segoe UI Variable Text' if 'Segoe UI Variable Text' in tkfont.families() else 'Segoe UI'
+    fonts = {}   # a Font that is garbage-collected is deleted in Tk too: keep every one alive
+    F = lambda size, w='normal': fonts.setdefault((size, w), tkfont.Font(root, family=fam, size=size, weight=w))
+    st = ttk.Style(); st.theme_use('clam')
+    st.configure('.', background=BG, foreground=TEXT, font=F(10))
+    st.configure('Card.TFrame', background=CARD)
+    st.configure('Card.TLabel', background=CARD, foreground=TEXT)
+    st.configure('Muted.TLabel', background=BG, foreground=MUTED, font=F(9))
+    st.configure('CardMuted.TLabel', background=CARD, foreground=MUTED, font=F(9))
+    st.configure('Title.TLabel', background=BG, foreground=TEXT, font=F(22, 'bold'))
+    st.configure('Sub.TLabel', background=BG, foreground=MUTED, font=F(10))
+    st.configure('Phase.TLabel', background=BG, foreground=TEXT, font=F(10))
+    st.configure('TEntry', fieldbackground=FIELD, foreground=TEXT, bordercolor=LINE, lightcolor=LINE,
+                 darkcolor=LINE, insertcolor=TEXT, padding=8)
+    st.configure('Ghost.TButton', background=FIELD, foreground=TEXT, bordercolor=LINE, lightcolor=FIELD,
+                 darkcolor=FIELD, focuscolor=FIELD, padding=(16, 8), font=F(10))
+    st.map('Ghost.TButton', background=[('disabled', CARD), ('active', LINE)], foreground=[('disabled', MUTED)])
+    st.configure('Accent.TButton', background=ACCENT, foreground='#1a0f0a', bordercolor=ACCENT, lightcolor=ACCENT,
+                 darkcolor=ACCENT, focuscolor=ACCENT, padding=(28, 12), font=F(12, 'bold'))
+    st.map('Accent.TButton', background=[('disabled', LINE), ('active', ACCENT_HI)],
+           foreground=[('disabled', MUTED)], bordercolor=[('disabled', LINE)])
+    st.configure('Link.TButton', background=BG, foreground=MUTED, borderwidth=0, focuscolor=BG, padding=0, font=F(9))
+    st.map('Link.TButton', background=[('active', BG)], foreground=[('active', TEXT)])
+    st.configure('Bar.Horizontal.TProgressbar', troughcolor=FIELD, background=ACCENT, bordercolor=FIELD,
+                 lightcolor=ACCENT, darkcolor=ACCENT, thickness=int(8 * sc))
+
+    pad = int(28 * sc)
+    wrap = ttk.Frame(root, padding=(pad, pad, pad, int(20 * sc))); wrap.pack(fill='both', expand=True)
+    # header
+    head = ttk.Frame(wrap); head.pack(fill='x')
+    png = os.path.join(ROOT, 'assets', 'launcher.png')
+    if os.path.exists(png):
+        img = tk.PhotoImage(file=png)
+        k = max(1, round(img.width() / (64 * sc)))
+        img = img.subsample(k, k); root._img = img
+        ttk.Label(head, image=img).pack(side='left', padx=(0, int(16 * sc)))
+    ht = ttk.Frame(head); ht.pack(side='left', fill='x')
+    ttk.Label(ht, text='Tropico Recomp', style='Title.TLabel').pack(anchor='w')
+    ttk.Label(ht, text='Widescreen, sharper rendering and a scalable interface, built from your own copy of the game.',
+              style='Sub.TLabel').pack(anchor='w')
+    # game folder card
+    card = ttk.Frame(wrap, style='Card.TFrame', padding=int(18 * sc)); card.pack(fill='x', pady=(int(24 * sc), 0))
+    ttk.Label(card, text='GAME FOLDER', style='CardMuted.TLabel').pack(anchor='w')
+    row = ttk.Frame(card, style='Card.TFrame'); row.pack(fill='x', pady=(int(6 * sc), int(10 * sc)))
+    game = tk.StringVar(value=s.get('game_dir') or next(iter(candidates()), ''))
+    ent = ttk.Entry(row, textvariable=game, font=F(10)); ent.pack(side='left', fill='x', expand=True)
+    def browse():
+        d = filedialog.askdirectory(title='Folder with Tropico.EXE', initialdir=game.get() or None)
+        if d: game.set(os.path.normpath(d)); refresh()
+    bbrowse = ttk.Button(row, text='Browse', style='Ghost.TButton', command=browse)
+    bbrowse.pack(side='left', padx=(int(10 * sc), 0))
+    srow = ttk.Frame(card, style='Card.TFrame'); srow.pack(fill='x')
+    dot = tk.Canvas(srow, width=int(10 * sc), height=int(10 * sc), bg=CARD, highlightthickness=0); dot.pack(side='left')
+    status = tk.StringVar()
+    ttk.Label(srow, textvariable=status, style='Card.TLabel').pack(side='left', padx=(int(8 * sc), 0))
+    # progress
+    prog = ttk.Frame(wrap); prog.pack(fill='x', pady=(int(22 * sc), 0))
+    phase = tk.StringVar(value='')
+    ttk.Label(prog, textvariable=phase, style='Phase.TLabel').pack(anchor='w')
+    pbar = ttk.Progressbar(prog, style='Bar.Horizontal.TProgressbar', maximum=1000)
+    log = tk.Text(wrap, height=8, bg=CARD, fg=MUTED, insertbackground=TEXT, relief='flat', font=('Consolas', 9),
+                  padx=10, pady=8, state='disabled', highlightthickness=0)
+    shown = [False]
+    def toggle():
+        shown[0] = not shown[0]
+        if shown[0]: log.pack(fill='both', expand=True, pady=(int(10 * sc), 0), before=bottom); blink.configure(text='Hide details')
+        else: log.pack_forget(); blink.configure(text='Show details')
+    blink = ttk.Button(prog, text='Show details', style='Link.TButton', command=toggle)
+    # bottom bar
+    bottom = ttk.Frame(wrap); bottom.pack(side='bottom', fill='x')
+    ttk.Label(bottom, text='Unofficial. Not affiliated with the makers of Tropico.\nYour game folder is only read; '
+              'the build goes into this folder.', style='Muted.TLabel', justify='left').pack(side='left')
+    bmain = ttk.Button(bottom, text='Play', style='Accent.TButton'); bmain.pack(side='right')
+    brebuild = ttk.Button(bottom, text='Rebuild', style='Ghost.TButton'); brebuild.pack(side='right', padx=(0, int(10 * sc)))
+
+    busy = [False]
+    def put(t):
+        def f():
+            log.configure(state='normal'); log.insert('end', t); log.see('end'); log.configure(state='disabled')
+            p = progress_of(t.rstrip('\n'))
+            if p: pbar['value'] = int(p[0] * 1000); phase.set(p[1])
+            if t.startswith('build failed'): phase.set('The build failed. Show details for what went wrong.')
+        root.after(0, f)
+    def set_dot(c):
+        dot.delete('all'); dot.create_oval(0, 0, int(10 * sc) - 1, int(10 * sc) - 1, fill=c, outline=c)
+    def refresh():
+        d = game.get().strip()
+        ok, msg = check_game(d) if d else (False, 'Choose the folder Tropico is installed in.')
+        built = ok and is_built(d)
+        set_dot(OK if ok else BAD)
+        status.set(('Ready to play.' if built else 'Supported version. The first start builds the game (about a minute).')
+                   if ok else msg)
+        st_ = 'disabled' if busy[0] else 'normal'
+        bmain.configure(text='Play' if built else 'Build & Play', state=st_ if ok else 'disabled')
+        brebuild.configure(state=st_ if built else 'disabled')
+        bbrowse.configure(state=st_)
+        if ok: s['game_dir'] = d; save_settings(s)
+    def start_build(rebuild, then_play):
+        busy[0] = True; refresh()
+        pbar['value'] = 0; phase.set('Starting')
+        pbar.pack(fill='x', pady=(int(8 * sc), int(4 * sc))); blink.pack(anchor='w')
+        def run():
+            ok = build(game.get().strip(), put, rebuild)
+            def done():
+                busy[0] = False; refresh()
+                if ok and then_play: play(game.get().strip()); root.destroy()
+            root.after(0, done)
+        threading.Thread(target=run, daemon=True).start()
+    def main_action():
+        d = game.get().strip()
+        if is_built(d): play(d); root.destroy()
+        else: start_build(False, True)
+    bmain.configure(command=main_action)
+    brebuild.configure(command=lambda: start_build(True, False))
+    ent.bind('<FocusOut>', lambda e: refresh()); ent.bind('<Return>', lambda e: refresh())
+    refresh()
+    root.mainloop()
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--game'); ap.add_argument('--build', action='store_true')
+    ap.add_argument('--rebuild', action='store_true'); ap.add_argument('--play', action='store_true')
+    a = ap.parse_args()
+    if not a.game: return gui()
+    d = os.path.abspath(a.game)
+    ok, msg = check_game(d); print(msg)
+    if not ok: sys.exit(1)
+    if (a.build or a.rebuild) and (a.rebuild or not is_built(d)):
+        if not build(d, lambda t: print(t, end=''), a.rebuild): sys.exit(1)
+    if a.play:
+        if not is_built(d): sys.exit('not built yet: run with --build')
+        play(d)
+
+if __name__ == '__main__':
+    main()

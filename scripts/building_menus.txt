@@ -1,0 +1,243 @@
+# Building and person info panels at 640x480: each panel's drop-down (open, pick the second
+# option, reopen), wages tab, upgrade arrow, wage coins, a worker icon (person panel) and the
+# person panel's eight tabs. Loads the game-folder Autosave. Run at 640x480 with
+# TROPICO_SCRIPT_SCALE=2 TROPICO_RES=640x480, or on the original (tools/run_original.py) when
+# its settings are at 640x480.
+6000 move 310 215
+8000 click 310 215
+15000 move 365 200
+16000 click 365 200
+20000 move 305 307
+20500 click 305 307
+20600 click 305 307
+34000 move 59 371
+34300 down 59 371
+34500 up 59 371
+36500 move 310 255
+36800 click 310 255
+38800 shot b_farm
+39100 move 407 441
+39400 click 407 441
+41400 shot b_farm_dd
+41700 move 407 426
+42000 click 407 426
+44000 shot b_farm_opt
+44300 move 407 441
+44600 click 407 441
+46600 shot b_farm_dd2
+46900 move 407 426
+47200 click 407 426
+49200 shot b_farm_opt2
+49500 move 492 416
+49800 click 492 416
+51800 shot b_farm_wages
+52100 move 489 441
+52400 click 489 441
+54400 shot b_farm_upg
+54700 move 489 441
+55000 click 489 441
+57000 move 450 406
+57300 click 450 406
+59300 shot b_farm_coin
+59600 move 356 417
+59900 click 356 417
+61900 shot b_farm_worker
+62200 move 236 367
+62500 click 236 367
+64500 shot b_farm_ptab0
+64800 move 272 367
+65100 click 272 367
+67100 shot b_farm_ptab1
+67400 move 308 367
+67700 click 308 367
+69700 shot b_farm_ptab2
+70000 move 344 367
+70300 click 344 367
+72300 shot b_farm_ptab3
+72600 move 380 367
+72900 click 380 367
+74900 shot b_farm_ptab4
+75200 move 416 367
+75500 click 416 367
+77500 shot b_farm_ptab5
+77800 move 452 367
+78100 click 452 367
+80100 shot b_farm_ptab6
+80400 move 488 367
+80700 click 488 367
+82700 shot b_farm_ptab7
+83000 move 57 367
+83300 down 57 367
+83500 up 57 367
+85500 move 205 85
+85800 click 205 85
+87800 shot b_constr
+88100 move 407 441
+88400 click 407 441
+90400 shot b_constr_dd
+90700 move 407 426
+91000 click 407 426
+93000 shot b_constr_opt
+93300 move 407 441
+93600 click 407 441
+95600 shot b_constr_dd2
+95900 move 407 426
+96200 click 407 426
+98200 shot b_constr_opt2
+98500 move 492 416
+98800 click 492 416
+100800 shot b_constr_wages
+101100 move 489 441
+101400 click 489 441
+103400 shot b_constr_upg
+103700 move 489 441
+104000 click 489 441
+106000 move 450 406
+106300 click 450 406
+108300 shot b_constr_coin
+108600 move 356 417
+108900 click 356 417
+110900 shot b_constr_worker
+111200 move 236 367
+111500 click 236 367
+113500 shot b_constr_ptab0
+113800 move 272 367
+114100 click 272 367
+116100 shot b_constr_ptab1
+116400 move 308 367
+116700 click 308 367
+118700 shot b_constr_ptab2
+119000 move 344 367
+119300 click 344 367
+121300 shot b_constr_ptab3
+121600 move 380 367
+121900 click 380 367
+123900 shot b_constr_ptab4
+124200 move 416 367
+124500 click 416 367
+126500 shot b_constr_ptab5
+126800 move 452 367
+127100 click 452 367
+129100 shot b_constr_ptab6
+129400 move 488 367
+129700 click 488 367
+131700 shot b_constr_ptab7
+132000 move 55 359
+132300 down 55 359
+132500 up 55 359
+134500 move 560 215
+134800 click 560 215
+136800 shot b_palace
+137100 move 407 441
+137400 click 407 441
+139400 shot b_palace_dd
+139700 move 407 426
+140000 click 407 426
+142000 shot b_palace_opt
+142300 move 407 441
+142600 click 407 441
+144600 shot b_palace_dd2
+144900 move 407 426
+145200 click 407 426
+147200 shot b_palace_opt2
+147500 move 492 416
+147800 click 492 416
+149800 shot b_palace_wages
+150100 move 489 441
+150400 click 489 441
+152400 shot b_palace_upg
+152700 move 489 441
+153000 click 489 441
+155000 move 450 406
+155300 click 450 406
+157300 shot b_palace_coin
+157600 move 356 417
+157900 click 356 417
+159900 shot b_palace_worker
+160200 move 236 367
+160500 click 236 367
+162500 shot b_palace_ptab0
+162800 move 272 367
+163100 click 272 367
+165100 shot b_palace_ptab1
+165400 move 308 367
+165700 click 308 367
+167700 shot b_palace_ptab2
+168000 move 344 367
+168300 click 344 367
+170300 shot b_palace_ptab3
+170600 move 380 367
+170900 click 380 367
+172900 shot b_palace_ptab4
+173200 move 416 367
+173500 click 416 367
+175500 shot b_palace_ptab5
+175800 move 452 367
+176100 click 452 367
+178100 shot b_palace_ptab6
+178400 move 488 367
+178700 click 488 367
+180700 shot b_palace_ptab7
+181000 move 55 359
+181300 down 55 359
+181500 up 55 359
+183500 move 110 150
+183800 click 110 150
+185800 shot b_dock
+186100 move 407 441
+186400 click 407 441
+188400 shot b_dock_dd
+188700 move 407 426
+189000 click 407 426
+191000 shot b_dock_opt
+191300 move 407 441
+191600 click 407 441
+193600 shot b_dock_dd2
+193900 move 407 426
+194200 click 407 426
+196200 shot b_dock_opt2
+196500 move 492 416
+196800 click 492 416
+198800 shot b_dock_wages
+199100 move 489 441
+199400 click 489 441
+201400 shot b_dock_upg
+201700 move 489 441
+202000 click 489 441
+204000 move 450 406
+204300 click 450 406
+206300 shot b_dock_coin
+206600 move 356 417
+206900 click 356 417
+208900 shot b_dock_worker
+209200 move 236 367
+209500 click 236 367
+211500 shot b_dock_ptab0
+211800 move 272 367
+212100 click 272 367
+214100 shot b_dock_ptab1
+214400 move 308 367
+214700 click 308 367
+216700 shot b_dock_ptab2
+217000 move 344 367
+217300 click 344 367
+219300 shot b_dock_ptab3
+219600 move 380 367
+219900 click 380 367
+221900 shot b_dock_ptab4
+222200 move 416 367
+222500 click 416 367
+224500 shot b_dock_ptab5
+224800 move 452 367
+225100 click 452 367
+227100 shot b_dock_ptab6
+227400 move 488 367
+227700 click 488 367
+229700 shot b_dock_ptab7
+230000 move 57 367
+230300 down 57 367
+230500 up 57 367
+232500 move 270 200
+232800 click 270 200
+234800 shot b_teamst
+235100 quit

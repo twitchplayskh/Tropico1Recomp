@@ -1,0 +1,4 @@
+D:\anno 1440\tropico-recomp\build\gen\lifted_46.c:488:26: warning: self-comparison always evaluates to false [-Wtautological-compare]
+  488 |   r_CF = (uint8_t)(r_EAX < r_EAX);
+      |                          ^
+1 warning generated.

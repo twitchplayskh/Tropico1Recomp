@@ -1,0 +1,8 @@
+# Code that Ghidra decoded wrongly (an earlier pass started an instruction inside a real
+# one, so the real fall-through was never disassembled). Read by ExportPcode.java.
+415354   # after PUSH ESI at 415353
+43001d   # after PUSH EDX at 43001c
+49fd23   # after LEA ECX,[EAX+EAX*2] at 49fd20 (settings page, reached at 2880x2160)
+4ca442   # after PUSH ESI at 4ca441
+4f004b   # after MOV ECX,EAX at 4f0049
+50a5e3   # after CALL 4f4770 at 50a5de

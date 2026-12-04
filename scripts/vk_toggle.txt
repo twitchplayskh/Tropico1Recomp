@@ -1,0 +1,18 @@
+# Vulkan renderer: runtime switches (windowed <-> fullscreen, hardware <-> software) in game
+3000 move 310 215
+4000 click 310 215            # main menu: GAME
+8000 move 320 300
+9000 click 320 300            # coat of arms: random map
+14000 click 535 412           # map settings: OK
+19000 click 530 415           # victory goals: OK
+24000 click 456 414           # dossier: BEGIN REGIME
+30000 shot t1_start
+31000 key 0x73                # F4: windowed <-> fullscreen
+35000 shot t2_f4
+36000 key 0x72                # F3: hardware <-> software
+40000 shot t3_f3
+41000 key 0x73
+45000 shot t4_f4
+46000 key 0x72
+50000 shot t5_f3
+51000 quit

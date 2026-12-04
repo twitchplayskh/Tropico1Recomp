@@ -1,0 +1,111 @@
+vk: Vulkan renderer selected
+bound 186 import slots
+vsync: virtual clock at 64.000 Hz
+harness: 454 events, tick=1 ms/call, clock=vtime
+starting guest at 0054e5fa
+vfs: game-folder writes go to D:/anno 1440/tropico-recomp/build/out/gamedata_ui
+res: desktop 3840x2160
+thunk 00516c90 -> 027A0000
+RegisterClassA 'Tropico' wndproc 00516c90
+CreateWindowExA -> 000E18E0 (600x400 style 04000000)
+LoadLibraryA(DDraw.dll) -> 74260000
+thunk 0052e300 -> 027A0010
+vk: NVIDIA GeForce RTX 4070, Vulkan 1.4.357
+thunk 0052d4d0 -> 027A0020
+vidmem: total 268435456 free 268435456 (clamped to 256 MB), texture budget 763782758
+thunk 0052d340 -> 027A0030
+LoadLibraryA(MSS32.DLL) -> 21100000
+thunk 004ed6e0 -> 027A0040
+thunk 004ed7f0 -> 027A0050
+thunk 004ed860 -> 027A0060
+thunk 004ed880 -> 027A0070
+vk: cooperative level fullscreen
+vk: display mode 640x480 16 bpp (window covers the monitor)
+vk: game image 640x480
+vk: CreateSurface primary 640x480 16 bpp
+vk: CreateSurface plain 640x480 16 bpp
+vk: 16-bit format r f800 g 07e0 b 001f a 0000
+vk: swapchain 3840x2160, 3 images, mailbox
+vk: 640x480 shown at (480,0) 2880x2160 in 3840x2160
+BinkOpen(.\movies\s_m_loop.BIK) -> 640x480, 60 frames, 15/1 fps
+BinkOpen(.\movies\s_m2o.BIK) -> 640x480, 82 frames, 15/1 fps
+thunk 00514340 -> 027A0080
+vk: cooperative level windowed
+vk: cooperative level fullscreen
+vk: display mode 1600x1200 16 bpp (window covers the monitor)
+vk: game image 1600x1200
+vk: CreateSurface primary 1600x1200 16 bpp
+vk: CreateSurface render target 1600x1200 16 bpp
+vk: Direct3D device on a 1600x1200 render target
+thunk 00533b30 -> 027A0090
+vk: 1600x1200 shown at (480,0) 2880x2160 in 3840x2160
+vk: 16-bit format r 0f00 g 00f0 b 000f a f000
+res: UI art rescaled to x0.600 (742 sprites)
+ui: size 0.60 on (63 controls)
+vk: 16-bit format r 7c00 g 03e0 b 001f a 8000
+vk: pipeline triangles blend 1 5->6
+thunk 00526220 -> 027A00A0
+thunk 00512900 -> 027A00B0
+vk: pipeline lines blend 0 0->0
+res: scaled 224 sprites of time16.imm (x0.600)
+thunk 0040263a -> 027A00C0
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_0.bmp (1600x1200, Vulkan) at vtime 31000 frame 1984
+thunk 00552968 -> 027A00D0
+res: scaled 31 sprites of bldgdtl.imm (x0.600)
+res: scaled 29 sprites of bldgupge.imm (x0.600)
+res: scaled 12 sprites of bldgdl.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_palace.bmp (1600x1200, Vulkan) at vtime 34312 frame 2196
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_house.bmp (1600x1200, Vulkan) at vtime 37609 frame 2407
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_shack.bmp (1600x1200, Vulkan) at vtime 40906 frame 2618
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_redhouse.bmp (1600x1200, Vulkan) at vtime 44203 frame 2829
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_person1.bmp (1600x1200, Vulkan) at vtime 47500 frame 3040
+res: scaled 142 sprites of minibuil.imm (x0.600)
+res: scaled 104 sprites of e_minibu.imm (x0.600)
+res: scaled 77 sprites of e_unitbk.imm (x0.600)
+res: scaled 81 sprites of glastube.imm (x0.600)
+res: scaled 1 sprites of udbody.imm (x0.600)
+res: scaled 38 sprites of unitdtl.imm (x0.600)
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_person2.bmp (1600x1200, Vulkan) at vtime 50812 frame 3252
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_person3.bmp (1600x1200, Vulkan) at vtime 54109 frame 3463
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_person4.bmp (1600x1200, Vulkan) at vtime 57406 frame 3674
+res: scaled 31 sprites of bldgdtl.imm (x0.600)
+res: scaled 29 sprites of bldgupge.imm (x0.600)
+res: scaled 12 sprites of bldgdl.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_farm.bmp (1600x1200, Vulkan) at vtime 60703 frame 3885
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_tree.bmp (1600x1200, Vulkan) at vtime 64000 frame 4096
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_sweep1.bmp (1600x1200, Vulkan) at vtime 74406 frame 4762
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_sweep2.bmp (1600x1200, Vulkan) at vtime 84812 frame 5428
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+res: scaled 77 sprites of e_unitbs.imm (x0.600)
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_sweep3.bmp (1600x1200, Vulkan) at vtime 95203 frame 6093
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_sweep4.bmp (1600x1200, Vulkan) at vtime 105609 frame 6759
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_sweep5.bmp (1600x1200, Vulkan) at vtime 116000 frame 7424
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_sweep6.bmp (1600x1200, Vulkan) at vtime 126406 frame 8090
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\o_end.bmp (1600x1200, Vulkan) at vtime 135593 frame 8678
+harness: quit at vtime 136093
+harness: shutdown at vtime 136093 frame 8710 (531794 tick calls)

@@ -1,0 +1,48 @@
+killed after 120s (still running)  wall 120.1s
+vk: Vulkan renderer selected
+bound 186 import slots
+vsync: virtual clock at 64.000 Hz
+harness: 20 events, tick=1 ms/call, clock=vtime
+starting guest at 0054e5fa
+vfs: game-folder writes go to D:/anno 1440/tropico-recomp/build/out/gamedata_sw
+res: desktop 3840x2160
+thunk 00516c90 -> 01060000
+RegisterClassA 'Tropico' wndproc 00516c90
+CreateWindowExA -> 01D6060C (600x400 style 04000000)
+LoadLibraryA(DDraw.dll) -> 74260000
+thunk 0052e300 -> 01060010
+vk: NVIDIA GeForce RTX 4070, Vulkan 1.4.357
+thunk 0052d4d0 -> 01060020
+vidmem: total 268435456 free 268435456 (clamped to 256 MB), texture budget 763782758
+thunk 0052d340 -> 01060030
+LoadLibraryA(MSS32.DLL) -> 21100000
+thunk 004ed6e0 -> 01060040
+thunk 004ed7f0 -> 01060050
+thunk 004ed860 -> 01060060
+thunk 004ed880 -> 01060070
+vk: cooperative level fullscreen
+vk: display mode 640x480 16 bpp (window covers the monitor)
+vk: game image 640x480
+vk: CreateSurface primary 640x480 16 bpp
+vk: CreateSurface plain 640x480 16 bpp
+vk: 16-bit format r f800 g 07e0 b 001f a 0000
+vk: swapchain 3840x2160, 3 images, mailbox
+vk: 640x480 shown at (480,0) 2880x2160 in 3840x2160
+BinkOpen(.\movies\s_m_loop.BIK) -> 640x480, 60 frames, 15/1 fps
+BinkOpen(.\movies\s_m2s.BIK) -> 640x480, 31 frames, 15/1 fps
+BinkOpen(.\movies\s_s_loop.BIK) -> 640x480, 60 frames, 15/1 fps
+BinkOpen(.\movies\s_t2c.BIK) -> 640x480, 20 frames, 15/1 fps
+BinkOpen(.\movies\s_c_loop.BIK) -> 640x480, 61 frames, 15/1 fps
+BinkOpen(.\movies\s_c2t.BIK) -> 640x480, 20 frames, 15/1 fps
+BinkOpen(.\movies\s_s2o.BIK) -> 640x480, 82 frames, 15/1 fps
+thunk 00514340 -> 01060080
+vk: cooperative level windowed
+vk: cooperative level fullscreen
+vk: display mode 1024x768 16 bpp (window covers the monitor)
+vk: game image 1024x768
+vk: CreateSurface primary 1024x768 16 bpp
+vk: CreateSurface plain 1024x768 16 bpp
+vk: 1024x768 shown at (480,0) 2880x2160 in 3840x2160
+res: UI art rescaled to x0.600 (742 sprites)
+ui: size 0.60 on (63 controls)
+res: scaled 224 sprites of haet46.imm (x0.600)

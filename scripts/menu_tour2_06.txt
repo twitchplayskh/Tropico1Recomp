@@ -1,0 +1,133 @@
+# deeper menu tour at UI size 0.6 (1024x768 client coords): build/edict/overlay categories,
+# almanac tabs, villager panel tabs. Slow start so the original game (real time) keeps up.
+6000 move 310 215
+8000 click 310 215
+15000 move 320 300
+16000 click 320 300
+23000 click 535 412
+30000 click 530 415
+37000 click 456 414
+50000 shot t_00_start
+50400 move 375 655
+50700 click 375 655
+52900 shot t_01_build
+53300 move 431 660
+53600 click 431 660
+55100 shot t_02_build_cat0
+55500 move 458 660
+55800 click 458 660
+57300 shot t_03_build_cat1
+57700 move 486 660
+58000 click 486 660
+59500 shot t_04_build_cat2
+59900 move 513 660
+60200 click 513 660
+61700 shot t_05_build_cat3
+62100 move 540 660
+62400 click 540 660
+63900 shot t_06_build_cat4
+64300 move 567 660
+64600 click 567 660
+66100 shot t_07_build_cat5
+66500 move 594 660
+66800 click 594 660
+68300 shot t_08_build_cat6
+68700 move 621 660
+69000 click 621 660
+70500 shot t_09_build_cat7
+70900 move 648 660
+71200 click 648 660
+72700 shot t_10_build_cat8
+73100 move 673 660
+73400 click 673 660
+74900 shot t_11_build_cat9
+75300 move 600 250
+75600 rclick 600 250
+76000 move 375 691
+76300 click 375 691
+78500 shot t_12_edict
+78900 move 442 660
+79200 click 442 660
+80700 shot t_13_edict_cat0
+81100 move 496 660
+81400 click 496 660
+82900 shot t_14_edict_cat1
+83300 move 550 660
+83600 click 550 660
+85100 shot t_15_edict_cat2
+85500 move 601 660
+85800 click 601 660
+87300 shot t_16_edict_cat3
+87700 move 652 660
+88000 click 652 660
+89500 shot t_17_edict_cat4
+89900 move 600 250
+90200 rclick 600 250
+90600 move 375 721
+90900 click 375 721
+93100 shot t_18_overlay
+93500 move 442 660
+93800 click 442 660
+95300 shot t_19_overlay_cat0
+95700 move 499 660
+96000 click 499 660
+97500 shot t_20_overlay_cat1
+97900 move 553 660
+98200 click 553 660
+99700 shot t_21_overlay_cat2
+100100 move 601 660
+100400 click 601 660
+101900 shot t_22_overlay_cat3
+102300 move 652 660
+102600 click 652 660
+104100 shot t_23_overlay_cat4
+104500 move 600 250
+104800 rclick 600 250
+105200 move 721 715
+105500 click 721 715
+108000 shot t_24_almanac
+108400 move 664 228
+108700 click 664 228
+110700 shot t_25_alm_overview
+111100 move 664 274
+111400 click 664 274
+113400 shot t_26_alm_people
+113800 move 664 322
+114100 click 664 322
+116100 shot t_27_alm_politics
+116500 move 664 372
+116800 click 664 372
+118800 shot t_28_alm_economy
+119200 move 664 420
+119500 click 664 420
+121500 shot t_29_alm_lists
+121900 move 664 468
+122200 click 664 468
+124200 shot t_30_alm_score
+124700 key 0x1b
+126200 shot t_31_alm_closed
+126600 move 410 380
+126900 click 410 380
+129400 shot t_32_person
+129800 move 451 661
+130100 click 451 661
+131600 shot t_33_person_tab0
+132000 move 489 661
+132300 click 489 661
+133800 shot t_34_person_tab1
+134200 move 526 661
+134500 click 526 661
+136000 shot t_35_person_tab2
+136400 move 564 661
+136700 click 564 661
+138200 shot t_36_person_tab3
+138600 move 602 661
+138900 click 602 661
+140400 shot t_37_person_tab4
+140800 move 640 661
+141100 click 640 661
+142600 shot t_38_person_tab5
+143000 move 678 661
+143300 click 678 661
+144800 shot t_39_person_tab6
+146300 quit

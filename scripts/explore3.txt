@@ -1,0 +1,12 @@
+tick 1
+100001 move 310 215
+150001 click 310 215
+550000 move 270 215
+600000 shot h1_book
+600001 move 375 215
+650000 shot h2_chest
+650001 move 320 300
+700000 shot h3_island
+700001 move 320 100
+750000 shot h4_flamingo
+750001 quit

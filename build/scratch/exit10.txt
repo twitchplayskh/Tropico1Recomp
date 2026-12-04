@@ -1,0 +1,19 @@
+# menu tour at UI size 1.0: each HUD button and a few objects, shot after each, then closed
+3000 move 310 215
+4000 click 310 215
+8000 move 320 300
+9000 click 320 300
+14000 click 535 412
+19000 click 530 415
+24000 click 456 414
+36000 move 860 680
+36300 click 860 680
+39000 shot x_open
+39500 move 400 200
+39700 down 400 200
+39900 move 420 150
+40100 move 440 100
+40300 move 450 60
+40500 up 450 60
+42500 shot x_moved
+43000 quit

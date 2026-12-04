@@ -1,0 +1,13 @@
+# Exploration: how far does the game get per unit of virtual time?
+tick 1
+2000 shot t002k
+10000 shot t010k
+50000 shot t050k
+100000 shot t100k
+100001 move 310 215
+150000 shot t150k_hover_game
+150001 click 310 215
+200000 shot t200k_after_game
+300000 shot t300k
+400000 hash after_menu
+400001 quit

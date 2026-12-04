@@ -1,0 +1,59 @@
+bound 186 import slots
+vsync: virtual clock at 64.000 Hz
+harness: 33 events, tick=1 ms/call, clock=vtime
+starting guest at 0054e5fa
+vfs: game-folder writes go to D:\anno 1440\tropico-recomp\build\out\gamedata
+thunk 00516c90 -> 010A0000
+RegisterClassA 'Tropico' wndproc 00516c90
+CreateWindowExA -> 04CF0196 (600x400 style 04000000)
+LoadLibraryA(DDraw.dll) -> 74260000
+thunk 0052e300 -> 010A0010
+thunk 0052d4d0 -> 010A0020
+vidmem: total 268435456 free 268435456 (clamped to 256 MB), texture budget 763782758
+thunk 0052d340 -> 010A0030
+LoadLibraryA(MSS32.DLL) -> 21100000
+thunk 004ed6e0 -> 010A0040
+thunk 004ed7f0 -> 010A0050
+thunk 004ed860 -> 010A0060
+thunk 004ed880 -> 010A0070
+BinkOpen(.\movies\s_m_loop.BIK) -> 640x480, 60 frames, 15/1 fps
+BinkOpen(.\movies\s_m2s.BIK) -> 640x480, 31 frames, 15/1 fps
+BinkOpen(.\movies\s_s_loop.BIK) -> 640x480, 60 frames, 15/1 fps
+BinkOpen(.\movies\s_t2a.BIK) -> 640x480, 21 frames, 15/1 fps
+BinkOpen(.\movies\s_a_loop.BIK) -> 640x480, 61 frames, 15/1 fps
+BinkOpen(.\movies\s_a2b.BIK) -> 640x480, 21 frames, 15/1 fps
+BinkOpen(.\movies\s_b_loop.BIK) -> 640x480, 61 frames, 15/1 fps
+BinkOpen(.\movies\s_b2t.BIK) -> 640x480, 21 frames, 15/1 fps
+BinkOpen(.\movies\s_s2f.BIK) -> 640x480, 16 frames, 15/1 fps
+BinkOpen(.\movies\folder01.BIK) -> 640x480, 1 frames, 15/1 fps
+harness: loading island (vtime 24015 frame 1537)
+BinkOpen(.\movies\folder07.BIK) -> 640x480, 1 frames, 15/1 fps
+BinkOpen(.\movies\s_f2o.BIK) -> 640x480, 83 frames, 15/1 fps
+thunk 00514340 -> 010A0080
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\e01_ingame.bmp (1024x768) at vtime 30000 frame 1933
+harness: hash ingame_start = 2bcb241baa649424 at vtime 30015
+harness: profile window start (vtime 30015 frame 1934)
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\e02_scrolled_right.bmp (1024x768) at vtime 33500 frame 2197
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\e03_scrolled_up.bmp (1024x768) at vtime 36500 frame 2438
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\e04_select.bmp (1024x768) at vtime 38500 frame 2569
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_040015.bmp (1024x768) at vtime 40015 frame 2699
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\e05_scrolled_left.bmp (1024x768) at vtime 42000 frame 2827
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\e06_minimap_jump.bmp (1024x768) at vtime 45000 frame 3024
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_050015.bmp (1024x768) at vtime 50015 frame 3347
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_060015.bmp (1024x768) at vtime 60015 frame 3992
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_070015.bmp (1024x768) at vtime 70015 frame 4635
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_080015.bmp (1024x768) at vtime 80015 frame 5279
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_090015.bmp (1024x768) at vtime 90015 frame 5925
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_100015.bmp (1024x768) at vtime 100015 frame 6568
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_110015.bmp (1024x768) at vtime 110015 frame 7212
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_120015.bmp (1024x768) at vtime 120015 frame 7858
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_130015.bmp (1024x768) at vtime 130015 frame 8501
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_140015.bmp (1024x768) at vtime 140015 frame 9145
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\e07_sim_running.bmp (1024x768) at vtime 150000 frame 9791
+harness: shot D:\anno 1440\tropico-recomp\build\out\shots\g_150015.bmp (1024x768) at vtime 150015 frame 9793
+harness: hash ingame_end = 7ee87193b92fba56 at vtime 150015
+profile written to D:\anno 1440\tropico-recomp\build\out\profile_early_game.csv
+harness: profile window end (vtime 150015 frame 9793)
+harness: quit at vtime 150015
+harness: shutdown at vtime 150015 frame 9793 (884556 tick calls)
+profile written to D:\anno 1440\tropico-recomp\build\out\profile.csv

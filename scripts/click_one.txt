@@ -1,0 +1,13 @@
+# click objects (buildings, villagers) and check their info panel; then a click sweep over the town
+3000 move 310 215
+4000 click 310 215
+8000 move 320 300
+9000 click 320 300
+14000 click 535 412
+19000 click 530 415
+24000 click 456 414
+31000 shot o_0
+31500 move 385 135
+31800 click 385 135
+34300 shot o_palace
+38000 quit

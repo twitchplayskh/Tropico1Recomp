@@ -1,0 +1,191 @@
+﻿INFO  Using log config file: jar:file:/D:/anno%201440/ghidra_12.2_PUBLIC/Ghidra/Framework/Generic/lib/Generic.jar!/generic.log4j.xml (LoggingInitialization)  
+INFO  Using log file: C:\Users\jamie\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\application.log (LoggingInitialization)  
+INFO  Loading user preferences: C:\Users\jamie\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\preferences (Preferences)  
+INFO  Loading previous preferences: C:\Users\jamie\AppData\Roaming\ghidra\ghidra_12.1.4_PUBLIC\preferences (Preferences)  
+INFO  Searching for classes... (ClassSearcher)  
+INFO  Class search complete (996 ms) (ClassSearcher)  
+INFO  Initializing SSL Context (DefaultSSLContextInitializer)  
+INFO  Initializing Random Number Generator... (SecureRandomFactory)  
+INFO  Random Number Generator initialization complete: SHA1PRNG (SecureRandomFactory)  
+INFO  Loaded 92 trusted CA certificates from the OS trust store. (DefaultTrustManagerFactory)  
+INFO  Loaded 118 trusted CA certificates from the Java default trust store. (DefaultTrustManagerFactory)  
+INFO  Starting cache cleanup: C:\Users\jamie\AppData\Local\ghidra\fscache2 (FileCacheMaintenanceDaemon)  
+INFO  Finished cache cleanup, estimated storage used: 0 (FileCacheMaintenanceDaemon)  
+INFO  Headless startup complete (5266 ms) (AnalyzeHeadless)  
+INFO  Class searcher loaded 60 extension points (19 false positives) (ClassSearcher)  
+INFO  HEADLESS Script Paths:
+    D:\anno 1440\tropico-recomp\tools\ghidra
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\PyGhidra\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Debug\Debugger\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\FunctionID\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\SystemEmulation\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\GnuDemangler\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\WildcardAssembler\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\DecompilerDependent\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\Swift\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Processors\DATA\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\Decompiler\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Debug\Debugger-rmi-trace\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\VersionTracking\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\MicrosoftCodeAnalyzer\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Processors\Atmel\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Processors\PIC\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Processors\JVM\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\Base\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\PDB\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\BytePatterns\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Processors\8051\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\BSim\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\FileFormats\ghidra_scripts (HeadlessAnalyzer)  
+INFO  HEADLESS: execution starts (HeadlessAnalyzer)  
+INFO  Creating project: D:\anno 1440\tropico-recomp\build\ghidra_proj\tropico (HeadlessAnalyzer)  
+INFO  Creating project: D:\anno 1440\tropico-recomp\build\ghidra_proj\tropico (DefaultProject)  
+INFO  REPORT: Processing input files:  (HeadlessAnalyzer)  
+INFO       project: D:\anno 1440\tropico-recomp\build\ghidra_proj\tropico (HeadlessAnalyzer)  
+INFO  IMPORTING: file:///E:/steam/steamapps/common/Tropico/Tropico.EXE (HeadlessAnalyzer)  
+INFO  Using Loader: Portable Executable (PE) (ProgramLoader)  
+INFO  Using Language/Compiler: x86:LE:32:default:windows (ProgramLoader)  
+INFO  Using Library Search Path: [., C:\WINDOWS\SysWOW64, C:\Program Files\Eclipse Adoptium\jdk-25.0.4.101-hotspot\bin, C:\WINDOWS\Sun\Java\bin, C:\WINDOWS\system32, C:\WINDOWS, C:\WINDOWS\System32\Wbem, C:\WINDOWS\System32\WindowsPowerShell\v1.0\, C:\WINDOWS\System32\OpenSSH\, C:\Program Files\NVIDIA Corporation\NVIDIA App\NvDLISR, C:\Program Files (x86)\NVIDIA Corporation\PhysX\Common, C:\Program Files\dotnet\, C:\Program Files\Git\cmd, C:\Program Files\CMake\bin, C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit\, C:\Program Files\nodejs\, C:\Users\jamie\.cargo\bin, C:\Users\jamie\AppData\Local\Programs\Python\Python313\Scripts\, C:\Users\jamie\AppData\Local\Programs\Python\Python313\, C:\Users\jamie\AppData\Local\Microsoft\WindowsApps, C:\Users\jamie\AppData\Local\Programs\Ollama, C:\Users\jamie\AppData\Local\GitHubDesktop\bin, C:\Users\jamie\.dotnet\tools, C:\Users\jamie\AppData\Local\Microsoft\WinGet\Packages\MartinStorsjo.LLVM-MinGW.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\llvm-mingw-20261117-ucrt-x86_64\bin, C:\Users\jamie\AppData\Roaming\npm, C:\Users\jamie\AppData\Local\Programs\Python\Python315, C:\Users\jamie\AppData\Local\Programs\Python\Python313, C:\Program Files\nodejs, C:\Program Files\Git\ucrt64\bin] (ProgramLoader)  
+WARN  Invalid or missing function at 100e6a8c (ExportDataDirectory)  
+INFO  Additional info:
+Loading file:///E:/steam/steamapps/common/Tropico/Tropico.EXE?MD5=d05353b7c19d3be1ac2a11e01728b417...
+------------------------------------------------
+
+Searching 27 paths for library BINKW32.DLL...
+Loading file:///E:/steam/steamapps/common/Tropico/binkw32.dll?MD5=ecbd8213e89f8afde368f8eb05ff5a9c...
+Created exports file: C:\Users\jamie\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\symbols\win32\binkw32.exports
+Library not saved to project.
+------------------------------------------------
+
+Searching 27 paths for library GDI32.DLL...
+Loading file:///C:/Windows/SysWOW64/gdi32.dll?MD5=37002dbb23f87dae9ebd7dd7b5051995...
+Created exports file: C:\Users\jamie\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\symbols\win32\gdi32.exports
+Library not saved to project.
+------------------------------------------------
+
+Searching 27 paths for library KERNEL32.DLL...
+Loading file:///C:/Windows/SysWOW64/kernel32.dll?MD5=47657b5fee14a6eaa5560e8766ac4694...
+Created exports file: C:\Users\jamie\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\symbols\win32\kernel32.exports
+Library not saved to project.
+------------------------------------------------
+
+Searching 27 paths for library MSS32.DLL...
+Loading file:///E:/steam/steamapps/common/Tropico/Mss32.dll?MD5=2552e9cffd352ff5b939d88af6fc6b61...
+Created exports file: C:\Users\jamie\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\symbols\win32\mss32.exports
+Library not saved to project.
+------------------------------------------------
+
+Searching 27 paths for library USER32.DLL...
+Loading file:///C:/Windows/SysWOW64/user32.dll?MD5=e5c9ec326e8e3a419b9737b049b0da6d...
+[user32.dll]: failed to create WEVTResource at 10105a70: Failed to resolve data length for WEVTResource
+Created exports file: C:\Users\jamie\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\symbols\win32\user32.exports
+Library not saved to project.
+------------------------------------------------
+
+Applying cached symbols from GDI32.DLL
+Applying cached symbols from USER32.DLL
+Applying cached symbols from BINKW32.DLL
+Applying cached symbols from MSS32.DLL
+Applying cached symbols from KERNEL32.DLL
+Linking the External Programs of 'Tropico.EXE' to imported libraries...
+  [GDI32.DLL] -> not found in project
+  [USER32.DLL] -> not found in project
+  [BINKW32.DLL] -> not found in project
+  [MSS32.DLL] -> not found in project
+  [KERNEL32.DLL] -> not found in project
+------------------------------------------------
+
+ (ProgramLoader)  
+INFO  IMPORTING: Loaded 0 additional files (HeadlessAnalyzer)  
+INFO  ANALYZING all memory and code: file:///E:/steam/steamapps/common/Tropico/Tropico.EXE (HeadlessAnalyzer)  
+WARN  Ignoring leading '_' chars on no-return name '___raise_securityfailure' specified in file: D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\Base\data\PEFunctionsThatDoNotReturn (NoReturnFunctionAnalyzer)  
+WARN  Ignoring leading '_' chars on no-return name '___report_rangecheckfailure' specified in file: D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\Base\data\PEFunctionsThatDoNotReturn (NoReturnFunctionAnalyzer)  
+INFO  Unable to find DWARF information, skipping DWARF analysis (DWARFAnalyzer)  
+INFO  Skipping PDB processing: missing PDB information in program metadata (PdbUniversalAnalyzer)  
+WARN  Decompiling 0043a460, pcode error at 000001d8: Could not follow disassembly flow into non-existing memory at 000001d8 (DecompileCallback)  
+WARN  Decompiling 0043a460, pcode error at 000001d8: Could not follow disassembly flow into non-existing memory at 000001d8 (DecompileCallback)  
+WARN  Decompiling 0040122b: Unable to read bytes at ram:03030300 (DecompileCallback)  
+INFO  Packed database cache: C:\Users\jamie\AppData\Local\ghidra\packed-db-cache (PackedDatabaseCache)  
+INFO  Applied data type archive: windows_vs12_32 (ApplyDataArchiveAnalyzer)  
+INFO  Applied data type archive: windows_vs12_32 (ApplyDataArchiveAnalyzer)  
+INFO  No functions detected that make variadic function calls with format strings containing format specifiers (FormatStringAnalyzer)  
+INFO  -----------------------------------------------------
+    ASCII Strings                              0.566 secs
+    Apply Data Archives                        0.937 secs
+    Call Convention ID                         0.002 secs
+    Call-Fixup Installer                       0.054 secs
+    Create Address Tables                      0.400 secs
+    Create Address Tables - One Time           0.878 secs
+    Create Function                            1.148 secs
+    DWARF                                      0.001 secs
+    Data Reference                             0.557 secs
+    Decompiler Switch Analysis                36.384 secs
+    Demangler Microsoft                        0.085 secs
+    Disassemble                                0.383 secs
+    Disassemble Entry Points                   2.077 secs
+    Embedded Media                             0.025 secs
+    External Entry References                  0.000 secs
+    Function ID                                1.989 secs
+    Function Start Pre Search                  0.030 secs
+    Function Start Search                      1.293 secs
+    Function Start Search After Code           0.055 secs
+    Function Start Search After Data           1.855 secs
+    Function Start Search delayed - One Time   0.003 secs
+    Non-Returning Functions - Discovered       0.389 secs
+    Non-Returning Functions - Known            0.008 secs
+    PDB Universal                              0.001 secs
+    Reference                                  0.749 secs
+    Scalar Operand References                  2.522 secs
+    Shared Return Calls                        0.555 secs
+    Source Language Support                    0.002 secs
+    Stack                                      5.678 secs
+    Subroutine References                      0.874 secs
+    Subroutine References - One Time           0.005 secs
+    Variadic Function Signature Override       0.287 secs
+    Windows x86 PE Exception Handling          0.005 secs
+    Windows x86 PE RTTI Analyzer               0.067 secs
+    Windows x86 Thread Environment Block (TEB) Analyzer     0.011 secs
+    WindowsResourceReference                   4.391 secs
+    X86 Function Callee Purge                  0.551 secs
+    x86 Constant Reference Analyzer            6.093 secs
+-----------------------------------------------------
+     Total Time   70 secs
+-----------------------------------------------------
+ (AutoAnalysisManager)  
+INFO  REPORT: Analysis succeeded for file: file:///E:/steam/steamapps/common/Tropico/Tropico.EXE (HeadlessAnalyzer)  
+INFO  REPORT: Execute script: ExportPcode.java 'D:\anno 1440\tropico-recomp\build\export\tropico.pcode'  (HeadlessAnalyzer)  
+ERROR ExportPcode.java:17: error: cannot find symbol
+    private Language lang;
+            ^
+  symbol:   class Language
+  location: class ExportPcode
+skipping D:\anno 1440\tropico-recomp\tools\ghidra\ExportPcode.java
+ (HeadlessAnalyzer)  
+ERROR REPORT SCRIPT ERROR: ExportPcode.java : The class could not be found. It must be the public class of the .java file: ExportPcode not found by bffcebe [2] (HeadlessAnalyzer) ghidra.app.script.GhidraScriptLoadException: The class could not be found. It must be the public class of the .java file: ExportPcode not found by bffcebe [2]
+	at ghidra.app.script.JavaScriptProvider.getScriptInstance(JavaScriptProvider.java:114)
+	at ghidra.app.util.headless.HeadlessAnalyzer.runScriptsList(HeadlessAnalyzer.java:929)
+	at ghidra.app.util.headless.HeadlessAnalyzer.analyzeProgram(HeadlessAnalyzer.java:1107)
+	at ghidra.app.util.headless.HeadlessAnalyzer.processFileWithImport(HeadlessAnalyzer.java:1606)
+	at ghidra.app.util.headless.HeadlessAnalyzer.processWithLoader(HeadlessAnalyzer.java:1770)
+	at ghidra.app.util.headless.HeadlessAnalyzer.processWithImport(HeadlessAnalyzer.java:1705)
+	at ghidra.app.util.headless.HeadlessAnalyzer.processWithImport(HeadlessAnalyzer.java:1795)
+	at ghidra.app.util.headless.HeadlessAnalyzer.processLocal(HeadlessAnalyzer.java:464)
+	at ghidra.app.util.headless.AnalyzeHeadless.launch(AnalyzeHeadless.java:211)
+	at ghidra.GhidraLauncher.launch(GhidraLauncher.java:78)
+	at ghidra.Ghidra.main(Ghidra.java:41)
+Caused by: java.lang.ClassNotFoundException: ExportPcode not found by bffcebe [2]
+	at org.apache.felix.framework.BundleWiringImpl.findClassOrResourceByDelegation(BundleWiringImpl.java:1591)
+	at org.apache.felix.framework.BundleWiringImpl.access$300(BundleWiringImpl.java:79)
+	at org.apache.felix.framework.BundleWiringImpl$BundleClassLoader.loadClass(BundleWiringImpl.java:1976)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:490)
+	at org.apache.felix.framework.Felix.loadBundleClass(Felix.java:2116)
+	at org.apache.felix.framework.BundleImpl.loadClass(BundleImpl.java:986)
+	at ghidra.app.script.JavaScriptProvider.loadClass(JavaScriptProvider.java:166)
+	at ghidra.app.script.JavaScriptProvider.getScriptInstance(JavaScriptProvider.java:97)
+	... 10 more
+ 
+INFO  ANALYZING changes made by post scripts: file:///E:/steam/steamapps/common/Tropico/Tropico.EXE (HeadlessAnalyzer)  
+INFO  REPORT: Post-analysis succeeded for file: file:///E:/steam/steamapps/common/Tropico/Tropico.EXE (HeadlessAnalyzer)  
+INFO  /Tropico.EXE: file created (jamie) (LocalFileSystem)  
+INFO  REPORT: Save succeeded for: /Tropico.EXE (tropico:/Tropico.EXE) (HeadlessAnalyzer)  
+INFO  REPORT: Import succeeded (HeadlessAnalyzer)  

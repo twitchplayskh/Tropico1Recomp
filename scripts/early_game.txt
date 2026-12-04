@@ -1,0 +1,38 @@
+# Early-game scripted session: menus -> random map -> in-game, camera moves, UI clicks.
+# Times are milliseconds of the VSync clock: in scripted runs one virtual 64 Hz tick per
+# presented frame, so 1000 ms = 64 frames (the rate the game was built for) and game time runs at its normal speed relative to
+# frames (timed events such as the Informe almanac appear when they would in real play).
+# Coordinates are client pixels (1024x768).
+3000 move 310 215
+4000 click 310 215            # main menu: GAME
+8000 move 320 300
+9000 click 320 300            # coat of arms: random map
+14000 click 535 412           # map settings: OK
+19000 click 530 415           # victory goals: OK
+24000 click 456 414           # dossier: BEGIN REGIME
+24001 log loading island
+30000 shot e01_ingame
+30001 hash ingame_start
+30002 every 10000 g           # progress shot every 10 s of game time
+30003 prof_reset
+30004 log profile window start
+31000 move 1022 380           # edge-scroll right for 0.5 s
+31500 move 512 380
+33500 shot e02_scrolled_right
+34000 move 512 1              # edge-scroll up for 0.5 s
+34500 move 512 380
+36500 shot e03_scrolled_up
+37000 click 512 380           # select whatever is under the cursor
+38500 shot e04_select
+38501 rclick 512 380
+39500 move 1 400              # edge-scroll left for 0.4 s
+39900 move 512 380
+42000 shot e05_scrolled_left
+43000 click 97 584            # minimap: back to the start view (palace)
+45000 shot e06_minimap_jump
+45500 move 512 380
+150000 shot e07_sim_running   # ~2 minutes of play with the camera on the island
+150001 hash ingame_end
+150002 prof_dump profile_early_game.csv
+150003 log profile window end
+150004 quit

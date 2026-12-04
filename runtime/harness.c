@@ -1,0 +1,332 @@
+/* Scripted-input test harness.
+ *
+ * Off unless TROPICO_SCRIPT names a script. In scripted mode:
+ *  - time is virtual: the VSync clock (vsync.c) runs on virtual ticks, one per frame-pacer
+ *    step (or per Sleep(period), or per long busy-wait), so runs repeat and never wait.
+ *    Event times are milliseconds of that clock (64 Hz by default: 1000 ms = 64 frames).
+ *  - real mouse/keyboard messages are discarded; scripted ones are injected through
+ *    PeekMessageA (then go through the game's own TranslateMessage/DispatchMessage path)
+ *  - GetCursorPos / GetKeyboardState report the scripted state
+ *
+ * Script lines:  <vtime_ms> <command> [args]     ('#' comments)
+ *   move X Y          set cursor (client coords) + WM_MOUSEMOVE
+ *   click X Y         move + left button down/up
+ *   rclick X Y        right button
+ *   down X Y / up X Y left button down / up (moves in between drag)
+ *   dclick X Y        left double click
+ *   key VK            WM_KEYDOWN + WM_KEYUP (hex or decimal virtual-key code)
+ *   shot NAME         save the game window as build/shots/NAME.bmp
+ *   hash NAME         log an FNV-1a hash of the guest .data section
+ *   prof_reset        clear profile counters      prof_dump FILE   write profile CSV
+ *   log TEXT          write a marker into the log
+ *   uistep N          change the interface size N steps (as Ctrl+Plus / Ctrl+Minus)
+ *   quit              exit (profile is dumped)
+ *   every N NAME      from now on, save a shot every N clock units (NAME_<clock>); 0 stops
+ * Directives: clock frames   event times count presented frames (EndPaint calls) instead
+ *             tick N         with TROPICO_VSYNC=0 only: virtual ms per GetTickCount call
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "runtime.h"
+#include "verify.h"
+#include "vsync.h"
+#include "framestat.h"
+#include "vk.h"
+
+typedef struct { uint32_t t; char cmd[16]; int a, b; char s[200]; } hev;
+static hev *evs; static int nev, cur;
+static int scripted, realtime;
+static volatile uint32_t vtime_old = 100000;   /* TROPICO_VSYNC=0: per-call clock */
+#define vtime (g_vsync ? 100000u + vsync_ms() : vtime_old)
+static uint32_t tick = 1;
+static HWND g_hwnd;
+static int cur_x = 320, cur_y = 240;
+static uint8_t keys[256];
+static CRITICAL_SECTION hcs;
+/* pending synthesized messages */
+static MSG q[64]; static int qh, qt;
+static uint64_t g_ticks;
+static int clock_frames;
+static volatile uint32_t g_frames;
+static uint32_t every_n, every_next; static char every_name[64];
+static uint32_t now(void) { return clock_frames ? g_frames : vtime - 100000; }
+static char shot_dir[MAX_PATH];
+
+static void push_msg(UINT m, WPARAM w, LPARAM l) {
+    MSG *x = &q[qt++ & 63];
+    memset(x, 0, sizeof *x);
+    x->hwnd = g_hwnd; x->message = m; x->wParam = w; x->lParam = l; x->time = vtime;
+    POINT p = {cur_x, cur_y};
+    if (g_hwnd) ClientToScreen(g_hwnd, &p);
+    x->pt = p;
+}
+
+void harness_init(int argc, char **argv) {
+    (void)argc; (void)argv;
+    InitializeCriticalSection(&hcs);
+    const char *path = getenv("TROPICO_SCRIPT");
+    if (!path) { vsync_init(0); return; }
+    FILE *f = fopen(path, "r");
+    if (!f) rt_fatal("cannot open script %s", path);
+    char line[512];
+    evs = calloc(4096, sizeof(hev));
+    while (fgets(line, sizeof line, f)) {
+        char *h = strchr(line, '#'); if (h) *h = 0;
+        char *p = line; while (*p == ' ' || *p == '\t') p++;
+        if (!*p || *p == '\n' || *p == '\r') continue;
+        if (!strncmp(p, "tick", 4)) { tick = strtoul(p + 4, NULL, 0); continue; }
+        if (!strncmp(p, "clock frames", 12)) { clock_frames = 1; continue; }
+        hev *e = &evs[nev++];
+        char rest[256] = "";
+        int n = sscanf(p, "%u %15s %255[^\r\n]", &e->t, e->cmd, rest);
+        if (n < 2) rt_fatal("bad script line: %s", line);
+        snprintf(e->s, sizeof e->s, "%s", rest);
+        for (size_t k = strlen(e->s); k && (e->s[k - 1] == ' ' || e->s[k - 1] == '\t'); k--) e->s[k - 1] = 0;
+        sscanf(rest, "%i %i", &e->a, &e->b);
+    }
+    fclose(f);
+    scripted = 1;
+    /* TROPICO_REALTIME=1: scripted input, but the live 64 Hz clock (for measuring pacing) */
+    const char *rtm = getenv("TROPICO_REALTIME");
+    realtime = rtm && *rtm == '1';
+    vsync_init(!realtime);
+    snprintf(shot_dir, sizeof shot_dir, "%s", rt_out_path("shots"));
+    CreateDirectoryA(shot_dir, NULL);
+    rt_log("harness: %d events, tick=%u ms/call, clock=%s\n", nev, tick, clock_frames ? "frames" : "vtime");
+}
+
+void harness_on_window(uint32_t hwnd) { if (!g_hwnd) g_hwnd = (HWND)(uintptr_t)hwnd; }
+
+/* Vulkan: the game image itself, at the game's resolution */
+static int save_shot_vk(const char *name) {
+    uint8_t *px; int w, h;
+    if (!g_vk || !vkg_read_screen(&px, &w, &h)) return 0;
+    BITMAPINFOHEADER bi = {sizeof bi, w, h, 1, 24, BI_RGB};
+    int stride = (w * 3 + 3) & ~3;
+    uint8_t *row = calloc(stride, 1);
+    char path[MAX_PATH]; snprintf(path, sizeof path, "%s\\%s.bmp", shot_dir, name);
+    FILE *f = fopen(path, "wb");
+    if (f) {
+        BITMAPFILEHEADER fh = {0x4d42, sizeof fh + sizeof bi + stride * h, 0, 0, sizeof fh + sizeof bi};
+        fwrite(&fh, sizeof fh, 1, f); fwrite(&bi, sizeof bi, 1, f);
+        for (int y = h - 1; y >= 0; y--) {
+            const uint8_t *s = px + (size_t)y * w * 4;
+            for (int x = 0; x < w; x++) { row[x * 3] = s[x * 4]; row[x * 3 + 1] = s[x * 4 + 1]; row[x * 3 + 2] = s[x * 4 + 2]; }
+            fwrite(row, stride, 1, f);
+        }
+        fclose(f);
+    }
+    free(row); free(px);
+    rt_log("harness: shot %s (%dx%d, Vulkan) at vtime %u frame %u\n", path, w, h, vtime - 100000, g_frames);
+    return 1;
+}
+
+static void save_shot(const char *name) {
+    if (save_shot_vk(name)) return;
+    if (!g_hwnd) return;
+    RECT r; GetClientRect(g_hwnd, &r);
+    int w = r.right, h = r.bottom;
+    HDC sdc = GetDC(NULL), mdc = CreateCompatibleDC(sdc);
+    HBITMAP bm = CreateCompatibleBitmap(sdc, w, h);
+    SelectObject(mdc, bm);
+    /* the window's own content only (never other windows or the desktop that overlap it) */
+    PrintWindow(g_hwnd, mdc, PW_CLIENTONLY | 0x2 /* PW_RENDERFULLCONTENT */);
+    BITMAPINFOHEADER bi = {sizeof bi, w, h, 1, 24, BI_RGB};
+    int stride = (w * 3 + 3) & ~3;
+    uint8_t *px = malloc(stride * h);
+    GetDIBits(mdc, bm, 0, h, px, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
+    char path[MAX_PATH]; snprintf(path, sizeof path, "%s\\%s.bmp", shot_dir, name);
+    FILE *f = fopen(path, "wb");
+    if (f) {
+        BITMAPFILEHEADER fh = {0x4d42, sizeof fh + sizeof bi + stride * h, 0, 0, sizeof fh + sizeof bi};
+        fwrite(&fh, sizeof fh, 1, f); fwrite(&bi, sizeof bi, 1, f); fwrite(px, stride * h, 1, f); fclose(f);
+    }
+    free(px); DeleteObject(bm); DeleteDC(mdc); ReleaseDC(NULL, sdc);
+    rt_log("harness: shot %s (%dx%d) at vtime %u frame %u\n", path, w, h, vtime - 100000, g_frames);
+}
+
+static uint64_t hash_data(void) {
+    uint64_t hsh = 1469598103934665603ULL;
+    for (uint8_t *p = (uint8_t *)0x582000; p < (uint8_t *)(0x582000 + 0x9cdc0); p++) { hsh ^= *p; hsh *= 1099511628211ULL; }
+    return hsh;
+}
+
+extern void rt_prof_reset(void);
+extern void rt_prof_dump_to(const char *path);
+void harness_shutdown(void);
+
+/* TROPICO_SCRIPT_SCALE=1: script coordinates are 1024x768 client pixels, scaled to the
+ * current game resolution (menus are laid out proportionally to the screen) */
+void res_current_size(int *w, int *h);
+static void scale_xy(int *x, int *y) {
+    /* TROPICO_SCRIPT_SCALE=1: coordinates are 1024x768, scaled to the current mode.
+     * =2: the same, except that 640x480 screens (the start menus) take them unscaled, as the
+     * original game does with tools/run_original.py (scripts written for it reach the same
+     * screens; with 1 the start clicks land elsewhere and end in the tutorial). */
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("TROPICO_SCRIPT_SCALE"); on = e && (*e == '1' || *e == '2') ? *e - '0' : 0; }
+    int w, h;
+    if (!on) return;
+    res_current_size(&w, &h);
+    if (on == 2 && w == 640 && h == 480) return;
+    if (w > 0 && h > 0) { *x = *x * w / 1024; *y = *y * h / 768; }
+}
+
+/* run every event whose time has come; called with the guest lock dropped */
+static void pump_events(void) {
+    if (every_n && now() >= every_next) {
+        char nm[96]; snprintf(nm, sizeof nm, "%s_%06u", every_name, now());
+        every_next = now() + every_n;
+        save_shot(nm);
+    }
+    while (cur < nev && evs[cur].t <= now()) {
+        hev *e = &evs[cur++];
+        static int held;   /* left button held by "down" until "up" (drags) */
+        if (!strcmp(e->cmd, "move")) { cur_x = e->a; cur_y = e->b; scale_xy(&cur_x, &cur_y); push_msg(WM_MOUSEMOVE, held ? MK_LBUTTON : 0, MAKELPARAM(cur_x, cur_y)); }
+        else if (!strcmp(e->cmd, "down") || !strcmp(e->cmd, "up")) {
+            held = e->cmd[0] == 'd';
+            cur_x = e->a; cur_y = e->b; scale_xy(&cur_x, &cur_y);
+            push_msg(WM_MOUSEMOVE, held ? MK_LBUTTON : 0, MAKELPARAM(cur_x, cur_y));
+            push_msg(held ? WM_LBUTTONDOWN : WM_LBUTTONUP, held ? MK_LBUTTON : 0, MAKELPARAM(cur_x, cur_y));
+        }
+        else if (!strcmp(e->cmd, "dclick")) {   /* double click: down, up, double-click message, up */
+            cur_x = e->a; cur_y = e->b; scale_xy(&cur_x, &cur_y);
+            push_msg(WM_MOUSEMOVE, 0, MAKELPARAM(cur_x, cur_y));
+            push_msg(WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(cur_x, cur_y));
+            push_msg(WM_LBUTTONUP, 0, MAKELPARAM(cur_x, cur_y));
+            push_msg(WM_LBUTTONDBLCLK, MK_LBUTTON, MAKELPARAM(cur_x, cur_y));
+            push_msg(WM_LBUTTONUP, 0, MAKELPARAM(cur_x, cur_y));
+        }
+        else if (!strcmp(e->cmd, "click") || !strcmp(e->cmd, "rclick")) {
+            int r = e->cmd[0] == 'r';
+            cur_x = e->a; cur_y = e->b; scale_xy(&cur_x, &cur_y);
+            push_msg(WM_MOUSEMOVE, 0, MAKELPARAM(cur_x, cur_y));
+            push_msg(r ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, r ? MK_RBUTTON : MK_LBUTTON, MAKELPARAM(cur_x, cur_y));
+            push_msg(r ? WM_RBUTTONUP : WM_LBUTTONUP, 0, MAKELPARAM(cur_x, cur_y));
+        } else if (!strcmp(e->cmd, "key")) {
+            UINT sc = MapVirtualKeyA(e->a, 0);
+            push_msg(WM_KEYDOWN, e->a, 1 | (sc << 16));
+            push_msg(WM_KEYUP, e->a, 1 | (sc << 16) | (3u << 30));
+        } else if (!strcmp(e->cmd, "shot")) save_shot(e->s);
+        else if (!strcmp(e->cmd, "hash")) rt_log("harness: hash %s = %016llx at vtime %u\n", e->s, hash_data(), vtime - 100000);
+        else if (!strcmp(e->cmd, "prof_reset")) rt_prof_reset();
+        else if (!strcmp(e->cmd, "prof_dump")) rt_prof_dump_to(rt_out_path(e->s));
+        else if (!strcmp(e->cmd, "every")) {
+            every_n = e->a; every_next = now() + e->a;
+            if (sscanf(e->s, "%*i %63s", every_name) != 1) snprintf(every_name, sizeof every_name, "every");
+        }
+        else if (!strcmp(e->cmd, "memfind")) {   /* memfind V: .data dwords equal to V (debugging) */
+            uint32_t v = (uint32_t)e->a; int n = 0;
+            for (uint32_t a = 0x582000; a < 0x582000 + 0x9cdc0 && n < 64; a += 4)
+                if (*(uint32_t *)(uintptr_t)a == v) { rt_log("harness: memfind %u at %08x\n", v, a); n++; }
+        }
+        else if (!strcmp(e->cmd, "memdump")) {   /* memdump A: 16 dwords from guest address A (debugging) */
+            const int32_t *p = (const int32_t *)(uintptr_t)(uint32_t)e->a;
+            rt_log("harness: memdump %08x: %d %d %d %d  %d %d %d %d  %d %d %d %d  %d %d %d %d\n", (uint32_t)e->a,
+                   p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]);
+        }
+        else if (!strcmp(e->cmd, "uistep")) { void ui_step(int); ui_step(e->a); }   /* as Ctrl+Plus / Ctrl+Minus */
+        else if (!strcmp(e->cmd, "log")) rt_log("harness: %s (vtime %u frame %u)\n", e->s, vtime - 100000, g_frames);
+        else if (!strcmp(e->cmd, "quit")) { rt_log("harness: quit at vtime %u\n", vtime - 100000); harness_shutdown(); ExitProcess(0); }
+        else rt_log("harness: unknown command %s\n", e->cmd);
+    }
+}
+
+static int is_input(UINT m) {
+    return (m >= WM_KEYFIRST && m <= WM_KEYLAST) || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST);
+}
+
+static DWORD main_tid;   /* see harness_set_main_thread */
+int harness_peek_message(void *msgp, uint32_t hwnd, uint32_t fmin, uint32_t fmax, uint32_t remove, int *handled) {
+    if (!scripted) { *handled = 0; return 0; }
+    *handled = 1;
+    MSG *msg = msgp;
+    EnterCriticalSection(&hcs);
+    pump_events();
+    if (qh != qt) {
+        *msg = q[qh & 63];
+        if (remove & PM_REMOVE) qh++;
+        LeaveCriticalSection(&hcs);
+        if (msg->message == WM_KEYDOWN) keys[msg->wParam & 255] = 0x80;
+        if (msg->message == WM_KEYUP) keys[msg->wParam & 255] = 0;
+        return 1;
+    }
+    LeaveCriticalSection(&hcs);
+    /* real queue, minus real user input */
+    for (;;) {
+        BOOL r = PeekMessageA(msg, (HWND)(uintptr_t)hwnd, fmin, fmax, remove);
+        if (!r) {
+            /* some loops only poll messages (the held-button loop of the minimap waits for
+             * WM_LBUTTONUP without reading the clock): let empty polls count as spins of the
+             * virtual clock too, or a scripted "up" never comes due */
+            if (g_vsync && GetCurrentThreadId() == main_tid) vsync_tick_count(1);
+            return 0;
+        }
+        if (!is_input(msg->message)) return 1;
+        if (!(remove & PM_REMOVE)) PeekMessageA(msg, (HWND)(uintptr_t)hwnd, msg->message, msg->message, PM_REMOVE);
+    }
+}
+
+/* Only the main guest thread advances virtual time; guest callbacks on other threads
+ * (Miles timers) see it but must not move it, or event timing depends on thread races. */
+void harness_set_main_thread(void) { main_tid = GetCurrentThreadId(); fs_main = 1; fs_init(); }
+/* GetTickCount / Sleep for guest code. With the VSync clock (default) both go to vsync.c,
+ * in live play too; TROPICO_VSYNC=0 restores the old behaviour (real time, or in scripted
+ * runs a virtual clock advancing `tick` ms per call). */
+uint32_t harness_tick_count(void) {
+    int main = GetCurrentThreadId() == main_tid;
+    if (main) g_ticks++;
+    if (g_vsync) return vsync_tick_count(main && scripted);
+    if (!scripted) return GetTickCount();
+    if (!main) return vtime_old;
+    return vtime_old += tick;
+}
+void harness_sleep(uint32_t ms) {
+    if (!scripted || GetCurrentThreadId() != main_tid) { Sleep(ms); return; }
+    if (g_vsync) vsync_sleep(ms); else vtime_old += ms;
+    if (ms) Sleep(0);
+}
+int harness_cursor_pos(int32_t *x, int32_t *y) {
+    if (!scripted) return 0;
+    POINT p = {cur_x, cur_y};
+    if (g_hwnd) ClientToScreen(g_hwnd, &p);
+    *x = p.x; *y = p.y;
+    return 1;
+}
+int harness_keyboard_state(uint8_t *k) {
+    if (!scripted) return 0;
+    memcpy(k, keys, 256);
+    return 1;
+}
+void harness_frame(void) {
+    if (GetCurrentThreadId() != main_tid && main_tid) return;
+    g_frames++;
+    if ((!scripted || realtime) && !(g_frames % 128)) {   /* live play: log the achieved frame rate */
+        static LARGE_INTEGER t0; LARGE_INTEGER t, f;
+        QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f);
+        if (t0.QuadPart) rt_log("frames: %u, %.2f fps over the last 128\n", g_frames, 128.0 * f.QuadPart / (t.QuadPart - t0.QuadPart));
+        t0 = t;
+    }
+}
+/* once per main-loop pass (pacer): count a frame when no EndPaint did. In hardware 3D the
+ * game presents through DirectDraw (Flip/Blt) and never paints with GDI. */
+void harness_pass(void) {
+    static uint32_t seen;
+    if (GetCurrentThreadId() != main_tid && main_tid) return;
+    if (g_frames == seen) harness_frame();
+    seen = g_frames;
+}
+void harness_shutdown(void) {
+    rt_log("harness: shutdown at vtime %u frame %u (%llu tick calls)\n", vtime - 100000, g_frames, g_ticks);
+    verify_report();
+    { extern void raster_kstat_dump(void); void rle_ab_dump(void); rle_ab_dump(); raster_kstat_dump(); }
+    rt_prof_dump();
+    { extern void rt_icount_dump(void); rt_icount_dump(); }
+    FILE *f = fopen(rt_out_path("hle_calls.csv"), "w");
+    if (f) { extern void hle_dump_counts(FILE *); hle_dump_counts(f); fclose(f); }
+}
+int harness_scripted(void) { return scripted; }
+int harness_virtual_clock(void) { return scripted && !realtime && g_vsync; }

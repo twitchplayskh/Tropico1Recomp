@@ -1,0 +1,102 @@
+bound 186 import slots
+vsync: timer clock at 64.000 Hz
+framestat: logging main-loop passes over 20 ms
+starting guest at 0054e5fa
+thunk 00516c90 -> 026A0000
+RegisterClassA 'Tropico' wndproc 00516c90
+CreateWindowExA -> 03111320 (600x400 style 04000000)
+LoadLibraryA(DDraw.dll) -> 74260000
+thunk 0052e300 -> 026A0010
+thunk 0052d4d0 -> 026A0020
+LoadLibraryA(MSS32.DLL) -> 21100000
+thunk 004ed6e0 -> 026A0030
+thunk 004ed7f0 -> 026A0040
+thunk 004ed860 -> 026A0050
+thunk 004ed880 -> 026A0060
+thunk 00514340 -> 026A0070
+BinkOpen(.\movies\s_m_loop.BIK) -> 640x480, 60 frames, 15/1 fps
+SLOW FRAME #1 game 1 ms: 35.9 ms = guest -22.0 + dll 52.1 + native 5.8 (5 calls, top 7428b780 4.7ms/1) + lock wait 0.0 (0)  dll: UpdateWindow 24.8ms/1 BeginPaint 14.3ms/1 PeekMessageA 6.1ms/17
+SLOW FRAME #4 game 64 ms: 866.2 ms = guest -10.1 + dll 869.4 + native 6.8 (5 calls, top 7428b780 5.9ms/1) + lock wait 0.0 (0)  dll: PeekMessageA 853.2ms/20 UpdateWindow 9.8ms/1 DefWindowProcA 2.1ms/12
+BinkOpen(.\movies\s_m2s.BIK) -> 640x480, 31 frames, 15/1 fps
+BinkOpen(.\movies\s_s_loop.BIK) -> 640x480, 60 frames, 15/1 fps
+BinkOpen(.\movies\s_t2a.BIK) -> 640x480, 21 frames, 15/1 fps
+BinkOpen(.\movies\s_a_loop.BIK) -> 640x480, 61 frames, 15/1 fps
+BinkOpen(.\movies\s_a2b.BIK) -> 640x480, 21 frames, 15/1 fps
+BinkOpen(.\movies\s_b_loop.BIK) -> 640x480, 61 frames, 15/1 fps
+frames: 256, 15.03 fps over the last 128
+BinkOpen(.\movies\s_b2t.BIK) -> 640x480, 21 frames, 15/1 fps
+BinkOpen(.\movies\s_s2f.BIK) -> 640x480, 16 frames, 15/1 fps
+BinkOpen(.\movies\folder01.BIK) -> 640x480, 1 frames, 15/1 fps
+BinkOpen(.\movies\folder07.BIK) -> 640x480, 1 frames, 15/1 fps
+BinkOpen(.\movies\s_f2o.BIK) -> 640x480, 83 frames, 15/1 fps
+frames: 384, 14.00 fps over the last 128
+SLOW FRAME #1828 game 0 ms: 4940.9 ms = guest 682.9 + dll 1204.7 + native 3053.3 (48 calls, top 742a9210 1917.2ms/1) + lock wait 0.0 (0)  dll: PeekMessageA 775.7ms/155 ReadFile 186.3ms/122366 DefWindowProcA 89.2ms/53
+SLOW FRAME #1829 game 1000 ms: 142.0 ms = guest -7.4 + dll 142.7 + native 6.6 (9 calls, top 742a9c80 6.6ms/3) + lock wait 0.0 (0)  dll: InvalidateRect 101.7ms/3 UpdateWindow 23.4ms/3 PeekMessageA 7.0ms/24
+SLOW FRAME #1832 game 1172 ms: 24.1 ms = guest -5.1 + dll 28.3 + native 0.8 (3 calls, top 742a9c80 0.8ms/1) + lock wait 0.0 (0)  dll: PeekMessageA 14.1ms/25 UpdateWindow 6.0ms/1 DefWindowProcA 4.1ms/9
+SLOW FRAME #1833 game 1187 ms: 37.6 ms = guest -4.9 + dll 41.1 + native 1.3 (3 calls, top 742a9c80 1.3ms/1) + lock wait 0.0 (0)  dll: PeekMessageA 23.7ms/25 UpdateWindow 8.3ms/1 DefWindowProcA 3.6ms/9
+SLOW FRAME #1834 game 1219 ms: 29.8 ms = guest -4.2 + dll 33.3 + native 0.8 (3 calls, top 742a9c80 0.7ms/1) + lock wait 0.0 (0)  dll: PeekMessageA 20.9ms/29 DefWindowProcA 5.2ms/18 UpdateWindow 4.5ms/1
+SLOW FRAME #1835 game 1250 ms: 51.7 ms = guest -4.7 + dll 55.8 + native 0.6 (3 calls, top 742a9c80 0.6ms/1) + lock wait 0.0 (0)  dll: PeekMessageA 39.1ms/26 UpdateWindow 6.8ms/1 DefWindowProcA 4.8ms/9
+SLOW FRAME #1836 game 1312 ms: 31.8 ms = guest -7.0 + dll 37.7 + native 1.1 (3 calls, top 742a9c80 1.1ms/1) + lock wait 0.0 (0)  dll: PeekMessageA 19.5ms/25 UpdateWindow 7.7ms/1 DefWindowProcA 5.5ms/9
+SLOW FRAME #1837 game 1344 ms: 46.3 ms = guest -10.6 + dll 55.7 + native 1.1 (3 calls, top 742a9c80 1.1ms/1) + lock wait 0.0 (0)  dll: PeekMessageA 34.7ms/29 DefWindowProcA 10.3ms/18 UpdateWindow 6.8ms/1
+SLOW FRAME #1838 game 1390 ms: 24.2 ms = guest -5.1 + dll 23.7 + native 5.6 (5 calls, top 7428b780 4.3ms/1) + lock wait 0.0 (0)  dll: PeekMessageA 12.6ms/25 UpdateWindow 7.6ms/1 DefWindowProcA 2.2ms/9
+frames: 512, 14.34 fps over the last 128
+SLOW FRAME #2002 game 3953 ms: 28.5 ms = guest -0.1 + dll 28.1 + native 0.5 (3 calls, top 742a9c80 0.5ms/1) + lock wait 0.0 (0)  dll: PeekMessageA 17.0ms/25 UpdateWindow 6.4ms/1 InvalidateRect 1.7ms/1
+frames: 640, 63.99 fps over the last 128
+frames: 768, 64.52 fps over the last 128
+frames: 896, 64.01 fps over the last 128
+frames: 1024, 66.69 fps over the last 128
+frames: 1152, 64.49 fps over the last 128
+frames: 1280, 64.01 fps over the last 128
+frames: 1408, 64.50 fps over the last 128
+frames: 1536, 64.01 fps over the last 128
+frames: 1664, 64.00 fps over the last 128
+frames: 1792, 64.51 fps over the last 128
+frames: 1920, 63.99 fps over the last 128
+frames: 2048, 64.00 fps over the last 128
+frames: 2176, 64.50 fps over the last 128
+frames: 2304, 65.02 fps over the last 128
+frames: 2432, 64.00 fps over the last 128
+frames: 2560, 64.01 fps over the last 128
+frames: 2688, 64.00 fps over the last 128
+frames: 2816, 64.00 fps over the last 128
+frames: 2944, 63.98 fps over the last 128
+frames: 3072, 64.52 fps over the last 128
+frames: 3200, 64.51 fps over the last 128
+frames: 3328, 63.98 fps over the last 128
+frames: 3456, 64.51 fps over the last 128
+frames: 3584, 63.99 fps over the last 128
+frames: 3712, 64.52 fps over the last 128
+frames: 3840, 63.99 fps over the last 128
+SLOW FRAME #5309 game 55625 ms: 20.8 ms = guest 18.8 + dll 1.4 + native 0.6 (3 calls, top 742a9c80 0.6ms/1) + lock wait 0.0 (1)  dll: UpdateWindow 1.0ms/1 SetLastError 0.1ms/1373 TlsGetValue 0.1ms/1373
+frames: 3968, 65.01 fps over the last 128
+frames: 4096, 65.02 fps over the last 128
+frames: 4224, 64.01 fps over the last 128
+frames: 4352, 64.50 fps over the last 128
+frames: 4480, 64.00 fps over the last 128
+frames: 4608, 64.00 fps over the last 128
+frames: 4736, 64.50 fps over the last 128
+frames: 4864, 63.99 fps over the last 128
+frames: 4992, 64.02 fps over the last 128
+frames: 5120, 64.49 fps over the last 128
+frames: 5248, 64.00 fps over the last 128
+frames: 5376, 64.51 fps over the last 128
+frames: 5504, 64.00 fps over the last 128
+frames: 5632, 63.99 fps over the last 128
+frames: 5760, 64.51 fps over the last 128
+frames: 5888, 65.01 fps over the last 128
+frames: 6016, 64.51 fps over the last 128
+SLOW FRAME #7381 game 88000 ms: 83.5 ms = guest -81.8 + dll 164.9 + native 0.4 (3 calls, top 742a9c80 0.4ms/1) + lock wait 0.0 (0)  dll: UpdateWindow 82.7ms/1 EndPaint 82.0ms/1 PeekMessageA 0.0ms/24
+frames: 6144, 62.05 fps over the last 128
+frames: 6272, 64.00 fps over the last 128
+frames: 6400, 64.49 fps over the last 128
+frames: 6528, 64.03 fps over the last 128
+frames: 6656, 64.50 fps over the last 128
+frames: 6784, 64.00 fps over the last 128
+frames: 6912, 63.97 fps over the last 128
+frames: 7040, 64.53 fps over the last 128
+frames: 7168, 63.99 fps over the last 128
+frames: 7296, 64.51 fps over the last 128
+frames: 7424, 63.98 fps over the last 128
+frames: 7552, 65.53 fps over the last 128
+frames: 7680, 64.51 fps over the last 128
+frames: 7808, 64.01 fps over the last 128

@@ -1,0 +1,4 @@
+# short menu-only run for renderer bring-up
+3000 move 310 215
+5000 shot vk_menu
+6000 quit

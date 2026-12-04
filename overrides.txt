@@ -1,0 +1,15 @@
+# Guest functions replaced by hand-written C in runtime/overrides.c (original kept as lf_XXXX)
+54dba8   # __ftol
+50f5f0   # map rotation index transform
+544610   # textured quad span rasteriser
+4ea210   # engine clock (VSync clock)
+516210   # frame pacer (VSync)
+545120   # lit textured quad rasteriser
+546e00   # lit textured triangle rasteriser
+4f9200   # video memory query: clamp GetAvailableVidMem (hardware 3D on >2 GB GPUs)
+533330   # Direct3D device setup: force power-of-two textures (hardware 3D on modern drivers)
+538ba0   # RLE sprite blitter
+510d70   # image load: scale resolution-dependent UI art above 1600x1200 (res.c)
+511b80   # image free: release scaled UI art (res.c)
+4ef4b0   # resource load by name: scale .imm UI art right after loading (res.c)
+501b90   # sprite draw: the HUD panel picture drawn as two pieces at the screen corners (uiscale.c)

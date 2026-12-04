@@ -1,0 +1,48 @@
+﻿INFO  Using log config file: jar:file:/D:/anno%201440/ghidra_12.2_PUBLIC/Ghidra/Framework/Generic/lib/Generic.jar!/generic.log4j.xml (LoggingInitialization)  
+INFO  Using log file: C:\Users\jamie\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\application.log (LoggingInitialization)  
+INFO  Loading user preferences: C:\Users\jamie\AppData\Roaming\ghidra\ghidra_12.2_PUBLIC\preferences (Preferences)  
+INFO  Loading previous preferences: C:\Users\jamie\AppData\Roaming\ghidra\ghidra_12.1.4_PUBLIC\preferences (Preferences)  
+INFO  Searching for classes... (ClassSearcher)  
+INFO  Class search complete (989 ms) (ClassSearcher)  
+INFO  Initializing SSL Context (DefaultSSLContextInitializer)  
+INFO  Initializing Random Number Generator... (SecureRandomFactory)  
+INFO  Random Number Generator initialization complete: SHA1PRNG (SecureRandomFactory)  
+INFO  Loaded 92 trusted CA certificates from the OS trust store. (DefaultTrustManagerFactory)  
+INFO  Loaded 118 trusted CA certificates from the Java default trust store. (DefaultTrustManagerFactory)  
+INFO  Headless startup complete (5046 ms) (AnalyzeHeadless)  
+INFO  Class searcher loaded 60 extension points (19 false positives) (ClassSearcher)  
+INFO  HEADLESS Script Paths:
+    D:\anno 1440\tropico-recomp\tools\ghidra
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\PyGhidra\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Debug\Debugger\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\FunctionID\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\SystemEmulation\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\GnuDemangler\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\WildcardAssembler\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\DecompilerDependent\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\Swift\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Processors\DATA\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\Decompiler\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Debug\Debugger-rmi-trace\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\VersionTracking\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\MicrosoftCodeAnalyzer\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Processors\Atmel\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Processors\PIC\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Processors\JVM\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\Base\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\PDB\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\BytePatterns\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Processors\8051\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\BSim\ghidra_scripts
+    D:\anno 1440\ghidra_12.2_PUBLIC\Ghidra\Features\FileFormats\ghidra_scripts (HeadlessAnalyzer)  
+INFO  HEADLESS: execution starts (HeadlessAnalyzer)  
+INFO  Opening existing project: D:\anno 1440\tropico-recomp\build\ghidra_proj\tropico (HeadlessAnalyzer)  
+INFO  Opening project: D:\anno 1440\tropico-recomp\build\ghidra_proj\tropico (HeadlessProject)  
+INFO  REPORT: Processing project file: /Tropico.EXE (HeadlessAnalyzer)  
+INFO  REPORT: Execute script: ExportPcode.java 'D:\anno 1440\tropico-recomp\build\export\tropico.pcode'  (HeadlessAnalyzer)  
+INFO  SCRIPT: D:\anno 1440\tropico-recomp\tools\ghidra\ExportPcode.java (HeadlessAnalyzer)  
+INFO  ExportPcode.java> data code pointers: 1178 newly disassembled: 1 (GhidraScript)  
+INFO  ExportPcode.java> unaligned code pointers disassembled: 0, thunk-table stubs: 0 (GhidraScript)  
+INFO  ExportPcode.java> switch-table targets disassembled: 6 (GhidraScript)  
+INFO  ExportPcode.java> exported instructions: 350837 (GhidraScript)  
+INFO  REPORT: Save succeeded for processed file: /Tropico.EXE (HeadlessAnalyzer)  

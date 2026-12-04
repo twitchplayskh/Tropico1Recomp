@@ -1,0 +1,22 @@
+# water animation check: reach the island, then four shots a few frames apart
+3000 move 310 215
+4000 click 310 215
+8000 move 320 300
+9000 click 320 300
+14000 click 535 412
+19000 click 530 415
+24000 click 456 414
+30000 move 512 380
+31000 shot e_0
+31100 move 1023 300
+33100 shot e_right
+33200 move 512 300
+33300 move 0 300
+35300 shot e_left
+35400 move 512 300
+35500 move 512 767
+37500 shot e_bottom
+37600 move 890 640
+37800 click 890 640
+40000 shot e_circle
+40500 quit

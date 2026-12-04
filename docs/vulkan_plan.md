@@ -1,0 +1,69 @@
+# Vulkan renderer
+
+Status (2026-12-04): **Vulkan is the default renderer** for both of the game's modes (software and
+hardware 3D). `TROPICO_RENDERER=ddraw` goes back to the system DirectDraw 7 / Direct3D 7, and so does
+a machine without Vulkan 1.3 (automatic fallback at DirectDrawCreateEx).
+
+## How it works
+- `runtime/vk_ddraw.c`: fake DirectDraw7 / Direct3D7 / Device7 / Surface7 / Clipper objects.
+  `hle_GetProcAddress` hands the engine our `DirectDrawCreateEx`, `DirectDrawCreate` and
+  `DirectDrawEnumerateExA`. Vtable entries point into a never-executed `tramp[]` array; the
+  native-call bridge (`runtime.c`) sends calls landing there to `vk_dispatch`, which runs the C
+  handler and pops the method's own argument count. Only guest code sees these objects (Bink only
+  copies into plain buffers).
+- `runtime/vk_gpu.c`: Vulkan 1.3 (dynamic rendering, bindless texture array, push-constant
+  texture-stage state, per-frame vertex and upload rings, one command buffer per frame).
+  `vulkan-1.dll` is loaded at run time; headers are vendored in `third_party/`.
+- `runtime/shaders/d3d7.vert|frag`: XYZRHW vertices (D3D pixel centres, perspective via 1/rhw),
+  two D3D7 texture stages, specular add, alpha test. `tools/build_shaders.py` (glslc) embeds them
+  in `runtime/vk_spv.h`, which is kept in the tree.
+- The game frame lives in a "screen" image at the game resolution. Present blits it into the
+  window with the aspect kept (black bars); `TROPICO_VK_FILTER=nearest|linear` (default:
+  nearest for integer scales, linear otherwise), `TROPICO_VK_PRESENT=mailbox|immediate|fifo`.
+  Presents happen at the frame pacer's boundary (`vk_frame_boundary`), or at the Blt itself in
+  loops without the pacer (loading screens).
+- Fullscreen does not change the display mode: the window covers its monitor. Mouse coordinates
+  are mapped through `ps_set_fit` (present.c). The primary reports the mode's depth (16-bit
+  modes are R5G6B5), which the software renderer draws in.
+- Screenshots in scripted runs read the game image back (`vkg_read_screen`), at game resolution.
+
+## What the engine uses (inventory, TROPICO_D3DSTATS=1)
+- Surfaces: primary (+ clipper), system-memory frame buffer (software mode), 3D render target,
+  16-bit textures ARGB4444 / ARGB1555 / RGB565 chosen by the engine's EnumTextureFormats callback.
+- Per frame in hardware mode: BeginScene, ~9 texture Lock/Unlock uploads, ~3000 DrawPrimitive
+  (triangle strips and line lists, FVF 0x1c4), render target Blt to the primary, EndScene. The CPU
+  never locks the render target.
+- States: blend SRCALPHA/INVSRCALPHA on/off, specular on/off, CULLMODE default (CCW), point
+  sampling, Z off; stage ops SELECTARG1/2, MODULATE, ADD; args DIFFUSE/CURRENT/TEXTURE/TFACTOR.
+
+## Results (early_game script, wall time; scripted runs use virtual time, so this is CPU+GPU work)
+| profile | DirectDraw/D3D7 | Vulkan |
+|---|---|---|
+| software 1024 fullscreen | 40.8 s | 28 s |
+| software 1600 fullscreen | 38.5 s * | 31 s * (80 s really in game) |
+| hardware 1600 windowed | 48-55 s | 39 s |
+| hardware 2880x2160 fullscreen | not possible (D3D7 limit 2048x1536) | 39 s |
+
+\* those two runs clicked in 1024x768 coordinates and never reached the same game; with
+`TROPICO_SCRIPT_SCALE=1` (clicks scaled to the game resolution) the 1600 software run plays the
+same session and takes 80 s on Vulkan (about 120 rendered frames per second).
+
+Hardware frames vs DX7 at 1600x1200: 98.6% of pixels identical, the rest (animated water only)
+within a few levels.
+
+## Animated water in hardware 3D (runtime/water.c)
+The original only animates water in software mode. Water tiles have 32 animation frames
+(0x4f7190 picks variant + (frame counter [0x612fc8] % 32) * 6 when [0x616298] is set), but with
+hardware 3D on the engine loads the single-frame `oceann_1.imb` instead of `oceana_1.imb`
+(0x4f727c) and never sets [0x616298] (view setup 0x52382a). Hooks at 0x4f729e, 0x52382a and
+0x523858 load the animated set and set the flag in hardware mode too; the hardware terrain path
+picks its texture through the same 0x4f7190, so the water animates. `TROPICO_HW_WATER=0` turns it
+off. Shoreline surf still differs (software draws a dithered sand edge, hardware a blend).
+
+## Known gaps
+- Lock of the render target or primary returns a CPU buffer without reading the GPU image back
+  (the engine never does this).
+- 8-bit palettised modes are not offered (the game reports them unavailable, as on modern DirectDraw).
+- Point lists and untransformed vertices are not drawn (not used by the engine; logged once).
+- The 32-bit Vulkan validation layer is not installed (`TROPICO_VK_VALIDATE=1` falls back).
+- Live (unscripted) play has not been timed; mailbox present with the 64 Hz pacer is the default.

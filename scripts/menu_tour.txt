@@ -1,0 +1,74 @@
+# menu tour at UI size 1.0: each HUD button and a few objects, shot after each, then closed
+3000 move 310 215
+4000 click 310 215
+8000 move 320 300
+9000 click 320 300
+14000 click 535 412
+19000 click 530 415
+24000 click 456 414
+36000 shot m_00_start
+36600 move 283 580
+36900 click 283 580
+39400 shot m_01_hammer
+40000 move 380 580
+40300 click 380 580
+42800 shot m_02_hammer_cat1
+43100 rclick 600 250
+44300 shot m_02_hammer_cat1_closed
+44900 move 283 640
+45200 click 283 640
+47700 shot m_03_scroll
+48000 rclick 600 250
+49200 shot m_03_scroll_closed
+49800 move 283 690
+50100 click 283 690
+52600 shot m_04_eye
+53200 move 380 590
+53500 click 380 590
+56000 shot m_05_eye_item1
+56300 rclick 600 250
+57500 shot m_05_eye_item1_closed
+58100 move 837 645
+58400 click 837 645
+60900 shot m_06_book
+61200 click 512 575
+62400 shot m_06_book_closed
+63000 move 910 560
+63300 click 910 560
+65800 shot m_07_circle
+66100 rclick 900 300
+67300 shot m_07_circle_closed
+67900 move 865 680
+68200 click 865 680
+70700 shot m_08_money
+71000 rclick 900 300
+72200 shot m_08_money_closed
+72800 move 960 680
+73100 click 960 680
+75600 shot m_09_date
+75900 rclick 900 300
+77100 shot m_09_date_closed
+77700 move 985 640
+78000 click 985 640
+80500 shot m_10_approval
+80800 rclick 900 300
+82000 shot m_10_approval_closed
+82600 move 385 135
+82900 click 385 135
+85400 shot m_11_palace
+85700 rclick 600 250
+86900 shot m_11_palace_closed
+87500 move 410 380
+87800 click 410 380
+90300 shot m_12_person
+90600 rclick 600 250
+91800 shot m_12_person_closed
+92400 move 180 440
+92700 click 180 440
+95200 shot m_13_house
+95500 rclick 600 250
+96700 shot m_13_house_closed
+97300 move 120 600
+97600 click 120 600
+100100 shot m_14_minimap
+101600 quit
