@@ -14,6 +14,8 @@ renderer is replaced by Vulkan. On top of that come:
   PrintScreen screenshots working again.
 
 
+<img width="1920" height="1080" alt="2026-12-04 20_28_24-Discord Overlay" src="https://github.com/user-attachments/assets/f88a9084-e557-494c-a4de-668064226cdd" />
+
 
   
 
