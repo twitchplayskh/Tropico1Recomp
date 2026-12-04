@@ -1,0 +1,21 @@
+# everything made from the game's EXE: never commit
+build/
+game/
+out/
+*.pcode
+Tropico_recomp.exe
+tropico_core.dll
+tropico_core.map
+
+# local settings and logs
+launcher.json
+tropico_recomp.cfg
+*.log
+hle_calls.csv
+__pycache__/
+
+# bundled by tools/make_release.py, not part of the source
+python/
+toolchain/
+dist/
+*.zip

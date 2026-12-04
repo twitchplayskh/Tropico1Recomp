@@ -1,0 +1,101 @@
+# Tropico1Recomp
+
+An unofficial static recompilation of **Tropico** (1999, PopTop Software) for modern Windows.
+The game's x86 code is lifted to C and compiled again, and the old DirectDraw / Direct3D 7
+renderer is replaced by Vulkan. On top of that come:
+
+- **Widescreen and high resolutions**, up to 3840x2160, with a wider view of the island (the
+  interface keeps its shape). The game starts at your desktop's resolution.
+- **A scalable interface**: Ctrl+Minus / Ctrl+Plus between 0.5 and 1.0; the panel splits to
+  the screen corners and the island fills the space between.
+- **A resolution selector** in the settings with one position per resolution; F6/F7 step
+  through the same list.
+- Hardware 3D at any resolution, Alt+Tab and screenshot tools handled, the game's own
+  PrintScreen screenshots working again.
+
+**This repository contains no part of the game.** You need your own copy of Tropico (the GOG
+release, version 1.53). The game is rebuilt on your machine from your own `Tropico.EXE`; the
+recompiled game reads its data from your install and never writes into it.
+
+Not affiliated with, or endorsed by, the makers or publishers of Tropico.
+
+## Playing
+
+Download the latest release zip from the **Releases** page (not the source code), unpack it
+anywhere and start **`Tropico Recomp.exe`**:
+
+1. It finds your Tropico install (GOG or Steam), or choose the folder with **Browse**.
+2. Press **Build & Play**. The first start builds the game from your `Tropico.EXE`, which
+   takes about a minute. Afterwards the button just says **Play**.
+
+The release bundles everything the build needs (Python with pypcode, and a C compiler), so
+nothing else has to be installed. Settings and saves go to `game\out\gamedata` inside the
+unpacked folder.
+
+| Key | |
+|---|---|
+| Ctrl+Minus / Ctrl+Plus | interface size |
+| F6 / F7 | previous / next resolution |
+| F3 | hardware / software 3D |
+| F4 | windowed / full screen |
+
+## How it works
+
+1. **Recipe** (`tools/recipe/tropico.recipe`): the addresses of every function, instruction
+   and jump table of the game's code, without any of its bytes. `tools/export_pcode.py` reads
+   your `Tropico.EXE` (checked by its SHA-256), decodes those instructions with
+   [pypcode](https://github.com/angr/pypcode) (Ghidra's SLEIGH) and writes the p-code export.
+2. **Lifter** (`tools/lift.py`): turns the p-code into C, one function per guest function,
+   with `overrides.txt` (functions replaced by C in `runtime/`) and `hooks.txt` (guest
+   instructions that run a C hook first).
+3. **Runtime** (`runtime/`): the guest CPU state, imports handled in C (`hle*.c`), a write
+   overlay for the game folder (`vfs.c`), a DirectDraw 7 / Direct3D 7 implementation on Vulkan
+   (`vk_ddraw.c`, `vk_gpu.c`), resolutions (`res.c`), interface size and widescreen layout
+   (`uiscale.c`), frame pacing and the rest.
+4. **Host EXE** (`tools/make_host.py`): a copy of your `Tropico.EXE` whose entry point loads
+   `tropico_core.dll` (the compiled game) and starts it, so the game's data and resources sit
+   at their original addresses. It is made on your machine and never distributed.
+
+More in `docs/`: `ui_size.md` (interface size, widescreen, resolutions, settings page),
+`release.md` (the user-side build and the release package), `vulkan_plan.md` (the renderer).
+
+## Building from source
+
+Requirements:
+
+- Windows, your own Tropico install
+- Python 3.13 with `pip install pypcode==4.1.0`
+- [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (`i686-w64-mingw32-clang` on PATH)
+
+```
+python tools/build.py --from-recipe --game "C:\path\to\Tropico"
+```
+
+The result is in `build\bin_release` (`Tropico_recomp.exe`, `tropico_core.dll`). Start it with
+`tropico_recomp.cfg` next to it holding `game_dir=C:\path\to\Tropico`, or with the
+`TROPICO_DIR` environment variable set.
+
+`tools/run.py` runs the build with scripted input and screenshots (`scripts/` holds the test
+scripts), for checking changes.
+
+### Making a release
+
+```
+python tools/make_release.py OUTDIR --zip Tropico1Recomp-<version>-win.zip ^
+    --toolchain <llvm-mingw folder> ^
+    --python-zip python-3.13.0-embed-amd64.zip ^
+    --wheel pypcode-4.1.0-cp313-cp313-win_amd64.whl ^
+    --tk-from <a full Python 3.13 install>
+```
+
+It copies the sources, the recipe and the launcher, compiles `Tropico Recomp.exe`, bundles the
+embeddable Python with pypcode and Tk and a trimmed llvm-mingw, writes the licence notices,
+and refuses the folder if any copied file holds a piece of the game's code or data (it checks
+samples of every section of `Tropico.EXE`).
+
+## Third-party code
+
+- `third_party/vulkan`, `third_party/vk_video`: Vulkan headers (Apache License 2.0 / MIT).
+- The release zip also bundles Python 3.13 (PSF License), Tcl/Tk 8.6, pypcode (Apache 2.0)
+  and llvm-mingw (LLVM: Apache 2.0 with LLVM exception; mingw-w64 and others); its
+  `NOTICES.txt` lists where each licence text is.
