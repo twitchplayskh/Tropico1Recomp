@@ -349,6 +349,13 @@ def gui():
     sys.path.insert(0, os.path.join(ROOT, 'tools'))
     if is_release() and not os.environ.get('TROPICO_NO_UPDATE'):
         import updater
+        if updater.applying(ROOT):   # started again while an update is being installed
+            root.destroy()
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, 'Tropico Recomp is installing an update.\n\n'
+                                             'It starts again by itself when the update is installed.',
+                                             'Tropico Recomp', 0x40)
+            return
         updater.cleanup(ROOT)
         threading.Thread(target=check_updates, daemon=True).start()
     root.mainloop()

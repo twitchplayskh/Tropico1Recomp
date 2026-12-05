@@ -9,6 +9,12 @@ waits for the launcher to exit, copies the new files over the install (apply), r
 the old release had and the new one has not (manifest.txt), and starts "Tropico Recomp.exe"
 again. The next launcher removes the update folder.
 
+While it runs, the apply process keeps its pid in <install>\\update.lock and works from
+<install>\\update-applying, moved out of update\\ first thing (a launcher started meanwhile
+clears update\\). It checks the update against its manifest.txt before touching anything, and
+copies tools\\ first, so such a launcher is soon the new one: that one sees the lock, says the
+update is being installed and closes (applying).
+
 Kept by an update: game\\ (the built game, settings and saves), launcher.json, build\\.
 The game is built again after an update: the launcher's build stamp carries the version.
 
@@ -19,7 +25,8 @@ REPO = 'twitchplayskh/Tropico1Recomp'
 API = os.environ.get('TROPICO_UPDATE_API') or f'https://api.github.com/repos/{REPO}/releases/latest'   # override: testing
 PAGE = f'https://github.com/{REPO}/releases'
 AGENT = 'Tropico-Recomp-Launcher'
-KEEP = ('game', 'build', 'update', 'launcher.json')   # top-level names an update never touches
+APPLYING, LOCK = 'update-applying', 'update.lock'
+KEEP = ('game', 'build', 'update', 'launcher.json', APPLYING, LOCK, 'update.log')   # top-level names an update never touches
 MANIFEST = 'manifest.txt'
 
 def parse_version(v):
@@ -82,10 +89,31 @@ def start_apply(install, new):
                       '--pid', str(os.getpid())], cwd=upd, close_fds=True,
                      creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
+def pid_alive(pid):
+    import ctypes
+    k = ctypes.windll.kernel32
+    h = k.OpenProcess(0x00100000, False, pid)   # SYNCHRONIZE
+    if not h: return False
+    alive = k.WaitForSingleObject(h, 0) == 0x102   # WAIT_TIMEOUT: still running
+    k.CloseHandle(h)
+    return alive
+
+def applying(install):
+    """True while an apply process is installing an update into install"""
+    try:
+        with open(os.path.join(install, LOCK)) as f: pid = int(f.read().strip() or 0)
+    except (OSError, ValueError): return False
+    return pid > 0 and pid_alive(pid)
+
 def cleanup(install):
-    """the launcher removes what an earlier update left (the updater's Python copy, the zip)"""
-    upd = os.path.join(install, 'update')
-    if os.path.exists(upd): shutil.rmtree(upd, ignore_errors=True)
+    """the launcher removes what an earlier update left (the updater's Python copy, the zip),
+    never while an update is being installed"""
+    if applying(install): return
+    for name in ('update', APPLYING):
+        p = os.path.join(install, name)
+        if os.path.exists(p): shutil.rmtree(p, ignore_errors=True)
+    try: os.remove(os.path.join(install, LOCK))
+    except OSError: pass
 
 # ---------------------------------------------------------------- the apply process
 def wait_pid(pid, timeout=60):
@@ -123,7 +151,15 @@ def copy_retry(s, d):
             time.sleep(0.5)
 
 def apply(src, dst, log):
-    new = files_of(src)
+    # tools\ first: a launcher started while this runs is then the new one and waits (applying)
+    new = sorted(files_of(src), key=lambda r: r.split(os.sep)[0] != 'tools')
+    # the update must be whole before anything is touched: a file missing from it would
+    # otherwise count as removed by the new release and be deleted from the install
+    listed = os.path.join(src, MANIFEST)
+    if not os.path.isfile(listed): raise RuntimeError('the update is incomplete (no manifest.txt)')
+    with open(listed, encoding='utf-8') as f: names = [r for r in (l.strip() for l in f) if r]
+    missing = [r for r in names if not os.path.isfile(os.path.join(src, r))]
+    if missing: raise RuntimeError(f'the update is incomplete: {len(missing)} files are missing, e.g. {missing[0]}')
     old_manifest = os.path.join(dst, MANIFEST)
     old = [l.strip() for l in open(old_manifest, encoding='utf-8')] if os.path.exists(old_manifest) else []
     n = 0
@@ -131,14 +167,12 @@ def apply(src, dst, log):
         s, d = os.path.join(src, rel), os.path.join(dst, rel)
         if not same(s, d): copy_retry(s, d); n += 1
     log(f'{n} of {len(new)} files changed\n')
-    gone = set(os.path.normcase(r) for r in old) - set(os.path.normcase(r) for r in new)
+    gone = set(os.path.normcase(r) for r in old) - set(os.path.normcase(r) for r in names + new)
     for rel in sorted(gone):
         p = os.path.join(dst, rel)
         if rel.split(os.sep)[0] in KEEP or not os.path.isfile(p): continue
         try: os.remove(p); log(f'removed {rel}\n')
         except OSError as e: log(f'could not remove {rel}: {e}\n')
-    if not os.path.exists(os.path.join(src, MANIFEST)):   # a release without one: list what it has
-        with open(os.path.join(dst, MANIFEST), 'w', encoding='utf-8') as f: f.write('\n'.join(new) + '\n')
 
 def main():
     import argparse
@@ -150,14 +184,29 @@ def main():
     logf = open(os.path.join(a.dst, 'update.log'), 'w', encoding='utf-8')   # outside update\, which the launcher removes
     log = lambda t: (logf.write(t), logf.flush())
     log(f'--- update {time.ctime()}: {a.src} -> {a.dst}\n')
+    lock = os.path.join(a.dst, LOCK)
+    with open(lock, 'w') as f: f.write(str(os.getpid()))
+    # first of all, the update out of update\, which a launcher started meanwhile clears (all
+    # launchers up to 1.1.0 do, without looking at the lock)
+    src, moved = a.src, os.path.join(a.dst, APPLYING)
+    for i in range(20):
+        try:
+            if os.path.exists(moved): shutil.rmtree(moved)
+            os.rename(a.src, moved); src = moved; break
+        except OSError as e:
+            if i == 19: log(f'could not move the update ({e}); installing from where it is\n')
+            else: time.sleep(0.25)
     if a.pid: wait_pid(a.pid)
     try:
-        apply(a.src, a.dst, log); log('update applied\n')
+        apply(src, a.dst, log); log('update applied\n')
     except Exception as e:
         log(f'update FAILED: {e!r}\n')
         import ctypes
         ctypes.windll.user32.MessageBoxW(None, f'The update could not be installed:\n{e}\n\nDownload the release again from\n{PAGE}',
                                          'Tropico Recomp', 0x10)
+    if src == moved: shutil.rmtree(moved, ignore_errors=True)
+    try: os.remove(lock)
+    except OSError: pass
     exe = os.path.join(a.dst, 'Tropico Recomp.exe')
     if os.path.exists(exe): subprocess.Popen([exe], cwd=a.dst, close_fds=True)
 
