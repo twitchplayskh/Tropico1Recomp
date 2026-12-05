@@ -15,3 +15,8 @@
 4e86af   # window drag: mouse clamp covers the larger virtual space (uiscale.c)
 52bab0   # control hit test: the island view gives way to the panel picture (uiscale.c)
 4f4aa0   # island view layout: always the full view (the Border option is removed) (uiscale.c)
+4e88a5   # window load: next record marker read (audio.c)
+491937   # settings tab layout: tab 4 (Audio) is not hidden (audio.c)
+490a60   # settings book shows its values: the Audio sliders too (audio.c)
+491d14   # settings book registers its handlers: the Audio sliders too (audio.c)
+491280   # settings control changed: the Audio sliders (audio.c)

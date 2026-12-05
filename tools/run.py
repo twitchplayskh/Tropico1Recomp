@@ -25,6 +25,11 @@ env = dict(os.environ, TROPICO_NOMSGBOX='1', TROPICO_LOG=log, TROPICO_OUT=out)
 if a.script: env['TROPICO_SCRIPT'] = os.path.abspath(a.script)
 for kv in a.env:
     k, v = kv.split('=', 1); env[k] = v
+# the test scripts click where things are at the full UI size; the game's own default is 0.7,
+# so keep 1.0 unless the run or the save profile chooses a size
+saves = env.get('TROPICO_SAVE_DIR') or os.path.join(out, 'gamedata')
+if 'TROPICO_UI_SCALE' not in env and not os.path.exists(os.path.join(saves, 'data2', 'recomp_ui.txt')):
+    env['TROPICO_UI_SCALE'] = '1'
 t = time.time()
 p = subprocess.Popen([os.path.join(outdir, 'Tropico_recomp.exe')], cwd=game, env=env)
 try:

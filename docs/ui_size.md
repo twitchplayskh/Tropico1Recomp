@@ -1,7 +1,7 @@
 # Interface size (runtime/uiscale.c)
 
 In game, **Ctrl+Minus** makes the interface smaller and **Ctrl+Plus** bigger, in steps of 0.1
-between 0.5 and 1.0 (main keyboard or keypad). The size is kept in
+between 0.5 and 1.0 (main keyboard or keypad); it starts at 0.7. The size is kept in
 `<save overlay>\data2\recomp_ui.txt`; `TROPICO_UI_SCALE=0.5..1` overrides it for one run. At
 sizes below 1 the island view reaches the bottom of the screen and the panel sits over it at the
 bottom corners: the minimap and build buttons at the left, the parchment, dial and money at

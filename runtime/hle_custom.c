@@ -31,6 +31,102 @@ void hle_LoadCursorA(void) {
     hle_lock();
     HLE_RET(r, 2);
 }
+/* The game builds its mouse cursors from its own art (CreateIconIndirect), and Windows shows
+ * such a cursor at its pixel size, which is small on a big screen. Scale it by the screen
+ * height: 1 up to 1440 lines, 1.5 at 2160 (TROPICO_CURSOR_SCALE overrides, 1..4). */
+static double cursor_scale(void) {
+    static double s;
+    if (s == 0) {
+        const char *e = getenv("TROPICO_CURSOR_SCALE");
+        double v = e ? atof(e) : GetSystemMetrics(SM_CYSCREEN) / 1440.0;
+        s = v < 1 ? 1 : v > 4 ? 4 : v;
+    }
+    return s;
+}
+static HBITMAP scale_bitmap(HBITMAP src, int w, int h, int nw, int nh, int mono) {
+    HDC sdc = GetDC(NULL), a = CreateCompatibleDC(sdc), b = CreateCompatibleDC(sdc);
+    HBITMAP dst = mono ? CreateBitmap(nw, nh, 1, 1, NULL) : CreateCompatibleBitmap(sdc, nw, nh);
+    HGDIOBJ oa = SelectObject(a, src), ob = SelectObject(b, dst);
+    BOOL ok = dst && oa && ob;
+    if (ok) { SetStretchBltMode(b, COLORONCOLOR); ok = StretchBlt(b, 0, 0, nw, nh, a, 0, 0, w, h, SRCCOPY); }
+    if (oa) SelectObject(a, oa);
+    if (ob) SelectObject(b, ob);
+    DeleteDC(a); DeleteDC(b); ReleaseDC(NULL, sdc);
+    if (!ok && dst) { DeleteObject(dst); dst = NULL; }
+    return dst;
+}
+/* A black-and-white cursor (AND mask over XOR mask, no colour bitmap) made smooth at the new
+ * size: each new pixel averages the old pixels it covers into a 32-bit colour with alpha
+ * (transparent / black / white; the rare inverting pixels count as black). Returns the
+ * (empty) mask and the colour bitmap in *col, or NULL. */
+static HBITMAP mono_to_argb(const BITMAP *bm, HBITMAP mask, double s, HBITMAP *col) {
+    int w = bm->bmWidth, h = bm->bmHeight / 2, wb = bm->bmWidthBytes;
+    if (w <= 0 || h <= 0 || wb <= 0) return NULL;
+    uint8_t *bits = calloc((size_t)wb, (size_t)h * 2);
+    if (!bits || GetBitmapBits(mask, wb * h * 2, bits) != wb * h * 2) { free(bits); return NULL; }
+    int nw = (int)(w * s + 0.5), nh = (int)(h * s + 0.5);
+    BITMAPINFO bi = {{sizeof(BITMAPINFOHEADER), nw, -nh, 1, 32, BI_RGB}};
+    uint32_t *px = NULL;
+    HBITMAP c = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+    int mwb = (nw + 15) / 16 * 2;
+    uint8_t *zero = calloc((size_t)mwb, (size_t)nh);
+    HBITMAP m = zero ? CreateBitmap(nw, nh, 1, 1, zero) : NULL;
+    free(zero);
+    if (!c || !m || !px) { if (c) DeleteObject(c); if (m) DeleteObject(m); free(bits); return NULL; }
+#define MBIT(x, y) (bits[(y) * wb + (x) / 8] >> (7 - (x) % 8) & 1)
+    for (int dy = 0; dy < nh; dy++)
+        for (int dx = 0; dx < nw; dx++) {
+            double y0 = dy / s, y1 = (dy + 1) / s, x0 = dx / s, x1 = (dx + 1) / s, a = 0, wsum = 0;
+            for (int sy = (int)y0; sy < h && sy < y1; sy++) {
+                double wy = (y1 < sy + 1 ? y1 : sy + 1) - (y0 > sy ? y0 : sy);
+                for (int sx = (int)x0; sx < w && sx < x1; sx++) {
+                    double wx = (x1 < sx + 1 ? x1 : sx + 1) - (x0 > sx ? x0 : sx);
+                    int and_ = MBIT(sx, sy), xor_ = MBIT(sx, sy + h);
+                    if (!and_ || xor_) { a += wx * wy; if (!and_ && xor_) wsum += wx * wy; }
+                }
+            }
+            double area = (x1 - x0) * (y1 - y0);
+            int A = (int)(255 * a / area + 0.5), C = a > 0 ? (int)(255 * wsum / a + 0.5) : 0;
+            if (A > 255) A = 255;
+            if (C > 255) C = 255;
+            px[dy * nw + dx] = (uint32_t)A << 24 | (uint32_t)C << 16 | (uint32_t)C << 8 | (uint32_t)C;
+        }
+#undef MBIT
+    free(bits);
+    *col = c;
+    return m;
+}
+void hle_CreateIconIndirect(void) {
+    ICONINFO ii = *(const ICONINFO *)(uintptr_t)ARG(0);
+    static int logged;
+    hle_unlock();
+    double s = cursor_scale();
+    BITMAP bm = {0}, bc = {0};
+    HBITMAP m2 = NULL, c2 = NULL;
+    if (s > 1.01 && ii.hbmMask && !ii.hbmColor && GetObjectA(ii.hbmMask, sizeof bm, &bm)) {
+        m2 = mono_to_argb(&bm, ii.hbmMask, s, &c2);
+    } else if (s > 1.01 && ii.hbmMask && GetObjectA(ii.hbmMask, sizeof bm, &bm)) {
+        int w = bm.bmWidth, h = bm.bmHeight, nw = (int)(w * s + 0.5), nh = (int)(h * s + 0.5);
+        m2 = scale_bitmap(ii.hbmMask, w, h, nw, nh, 1);
+        if (m2 && ii.hbmColor && GetObjectA(ii.hbmColor, sizeof bc, &bc)) {
+            c2 = scale_bitmap(ii.hbmColor, bc.bmWidth, bc.bmHeight, (int)(bc.bmWidth * s + 0.5), (int)(bc.bmHeight * s + 0.5), 0);
+            if (!c2) { DeleteObject(m2); m2 = NULL; }
+        }
+    }
+    ICONINFO n = ii;
+    if (m2) {
+        n.hbmMask = m2; n.hbmColor = c2;
+        n.xHotspot = (DWORD)(ii.xHotspot * s + 0.5); n.yHotspot = (DWORD)(ii.yHotspot * s + 0.5);
+    }
+    HICON r = CreateIconIndirect(&n);
+    if (m2) DeleteObject(m2);
+    if (c2) DeleteObject(c2);
+    if (logged++ < 8)
+        rt_log("cursor: %s %dx%d (%d bpp) hotspot %lu,%lu, scaled %.2f%s\n", ii.fIcon ? "icon" : "cursor",
+               (int)bm.bmWidth, (int)bm.bmHeight, (int)bc.bmBitsPixel, ii.xHotspot, ii.yHotspot, m2 ? s : 1.0, r ? "" : " (failed)");
+    hle_lock();
+    HLE_RET(r, 1);
+}
 void hle_LoadAcceleratorsA(void) {
     uint32_t h = ARG(0), name = ARG(1);
     hle_unlock();
@@ -301,6 +397,7 @@ void hle_BinkOpen(void) {
         memset(bp, 0, sizeof *bp);
         bp->bink = r;
         bp->period_us = fr ? (uint32_t)(1000000ull * (fd ? fd : 1) / fr) : 66667;
+        void audio_bink_open(uint32_t b); audio_bink_open(r);   /* cutscene volume (audio.c) */
     }
     HLE_RET(r, 2);
 }

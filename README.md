@@ -6,10 +6,13 @@ renderer is replaced by Vulkan. On top of that come:
 
 - **Widescreen and high resolutions**, up to 3840x2160, with a wider view of the island (the
   interface keeps its shape). The game starts at your desktop's resolution.
-- **A scalable interface**: Ctrl+Minus / Ctrl+Plus between 0.5 and 1.0; the panel splits to
-  the screen corners and the island fills the space between.
+- **A scalable interface**: Ctrl+Minus / Ctrl+Plus between 0.5 and 1.0 (it starts at 0.7);
+  the panel splits to the screen corners and the island fills the space between.
+- **A larger mouse pointer** on big screens (1.5x at 2160 lines; `TROPICO_CURSOR_SCALE` sets it).
 - **A resolution selector** in the settings with one position per resolution; F6/F7 step
   through the same list.
+- **An Audio tab** in the settings book with separate volumes for sound effects, music,
+  dialogue and videos (not in the original game).
 - Hardware 3D at any resolution (Settings, Graphics; recommended at 4K), Alt+Tab and screenshot tools handled, the game's own
   PrintScreen screenshots working again.
 
@@ -60,13 +63,14 @@ once more (the button says **Build & Play** until it is), and your saves and set
 3. **Runtime** (`runtime/`): the guest CPU state, imports handled in C (`hle*.c`), a write
    overlay for the game folder (`vfs.c`), a DirectDraw 7 / Direct3D 7 implementation on Vulkan
    (`vk_ddraw.c`, `vk_gpu.c`), resolutions (`res.c`), interface size and widescreen layout
-   (`uiscale.c`), frame pacing and the rest.
+   (`uiscale.c`), the settings Audio tab (`audio.c`), frame pacing and the rest.
 4. **Host EXE** (`tools/make_host.py`): a copy of your `Tropico.EXE` whose entry point loads
    `tropico_core.dll` (the compiled game) and starts it, so the game's data and resources sit
    at their original addresses. It is made on your machine and never distributed.
 
 More in `docs/`: `ui_size.md` (interface size, widescreen, resolutions, settings page),
-`release.md` (the user-side build and the release package), `vulkan_plan.md` (the renderer).
+`release.md` (the user-side build and the release package), `vulkan_plan.md` (the renderer),
+`audio.md` (the Audio tab).
 
 ## Building from source
 

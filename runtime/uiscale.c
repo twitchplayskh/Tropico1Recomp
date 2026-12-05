@@ -19,7 +19,8 @@
  * itself (the panel picture 333, the island view 253) and full-screen windows are adjusted
  * every frame; see docs/ui_size.md.
  * Ctrl+Minus / Ctrl+Plus change the size in game (ui_hotkey, from hle_PeekMessageA).
- * The setting is kept in <save overlay>\data2\recomp_ui.txt; TROPICO_UI_SCALE overrides it. */
+ * The setting is kept in <save overlay>\data2\recomp_ui.txt (0.7 until the player changes
+ * it); TROPICO_UI_SCALE overrides it. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
@@ -49,17 +50,19 @@ static void save_setting(void) {
     FILE *f = fopen(p, "w");
     if (f) { fprintf(f, "%.2f\n", g_setting); fclose(f); }
 }
+/* the size until the player picks one: three Ctrl+Minus steps below full size */
+#define UI_DEFAULT 0.7
 double ui_setting(void) {
     if (g_setting <= 0) {
         const char *e = getenv("TROPICO_UI_SCALE");
-        double v = 1.0;
+        double v = UI_DEFAULT;
         if (e) v = atof(e);
         else {
             char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\data2\\recomp_ui.txt", vfs_root());
             FILE *f = fopen(p, "r");
-            if (f) { if (fscanf(f, "%lf", &v) != 1) v = 1.0; fclose(f); }
+            if (f) { if (fscanf(f, "%lf", &v) != 1) v = UI_DEFAULT; fclose(f); }
         }
-        if (v < 0.5 || v > 1.0) v = 1.0;
+        if (v < 0.5 || v > 1.0) v = UI_DEFAULT;
         g_setting = v;
     }
     return g_setting;
@@ -209,6 +212,7 @@ static void size_windows(int on) {
 
 void hook_4e87c0(rt_cpu *cpu) {
     cur_win = cpu->ECX; cur_from = M32(cpu->ESP);
+    void audio_win_load(uint32_t from); audio_win_load(cur_from);
     int placed = M32(cpu->ESP + 4) != 0 || M32(cpu->ESP + 8) != 0;
     if (placed && cur_from > 0x4829d0 && cur_from < 0x482f79) placed = 2;   /* info panels: kept to the bottom */
     note_window(cpu->ECX, placed);

@@ -228,6 +228,25 @@ static void pump_events(void) {
             rt_log("harness: memdump %08x: %d %d %d %d  %d %d %d %d  %d %d %d %d  %d %d %d %d\n", (uint32_t)e->a,
                    p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]);
         }
+        else if (!strcmp(e->cmd, "dumpwin")) {   /* dumpwin A: the window object at guest address A (or the one A points to) and its controls, as bytes */
+            uint32_t w = (uint32_t)e->a;
+            if (w < 0x1000000 && w >= 0x582000) w = *(uint32_t *)(uintptr_t)w;
+            if (!w) { rt_log("harness: dumpwin: no window\n"); }
+            else {
+                uint32_t o_prev = 0;
+                for (int pass = 0, n = 0; pass < 200; pass++) {
+                    uint32_t o = pass ? *(uint32_t *)(uintptr_t)(o_prev + 0x62) : *(uint32_t *)(uintptr_t)(w + 0x61);
+                    if (!o) break;
+                    char buf[1024]; int k = snprintf(buf, sizeof buf, "harness: ctl %d @%08x:", n++, o);
+                    for (int b = 0; b < 0x70 && k < (int)sizeof buf - 4; b++) k += snprintf(buf + k, sizeof buf - k, "%s%02x", (b & 15) ? "" : " ", *(uint8_t *)(uintptr_t)(o + b));
+                    rt_log("%s\n", buf);
+                    o_prev = o;
+                }
+                const uint8_t *p = (const uint8_t *)(uintptr_t)w; char buf[512]; int k = snprintf(buf, sizeof buf, "harness: win @%08x:", w);
+                for (int b = 0; b < 0x69; b++) k += snprintf(buf + k, sizeof buf - k, "%s%02x", (b & 15) ? "" : " ", p[b]);
+                rt_log("%s\n", buf);
+            }
+        }
         else if (!strcmp(e->cmd, "uistep")) { void ui_step(int); ui_step(e->a); }   /* as Ctrl+Plus / Ctrl+Minus */
         else if (!strcmp(e->cmd, "log")) rt_log("harness: %s (vtime %u frame %u)\n", e->s, vtime - 100000, g_frames);
         else if (!strcmp(e->cmd, "quit")) { rt_log("harness: quit at vtime %u\n", vtime - 100000); harness_shutdown(); ExitProcess(0); }

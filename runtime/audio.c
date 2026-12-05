@@ -1,0 +1,377 @@
+/* Audio settings: an Audio tab in the settings book with four sliders, Sound Effects, Music,
+ * Dialogue and Cutscenes.
+ *
+ * The settings book (0x491aa0) is the window settings.win, loaded by 0x4e87c0 from a tagged
+ * record stream, one record per control: marker 0x7d2, type, three tagged blobs (0xbbf, 0xbb8,
+ * 0xbb9: length + bytes; 0xbb9 is the picture file of a slider), then the control's own
+ * fields: id (u16), type (u16), a byte, page (u16: the tab whose controls it belongs to),
+ * x, y, w, h (u16, in the 3200x2400 layout) and, further on, the id of its text or tooltip;
+ * 0x7d4 ends the window. Every read of the stream goes through the C library's _read
+ * (0x550b61). While the book loads, the records are copied as they are read; when the end
+ * marker comes, the Music row of the Overview tab (label 0x1e69, slider 0x1e83, value
+ * 0x1e84) is copied four times onto page 0x1e37 and fed to the loader before the end marker,
+ * so the game builds the new controls itself. Nothing of the game's files is changed or kept.
+ *
+ * Tabs: the book's code already handles five tabs (0x4917b0: tab N shows page 0x1e32+N, ...
+ * with 0x1e34 left out: pages 0x1e33, 0x1e35, 0x1e36, 0x1e37, 0x1e38), with the tab labels
+ * from the text ids at 0x59b8c4; the settings use three and hide tabs 4 and 5 (message 0x91).
+ * Tab 4 is kept and labelled "Audio".
+ *
+ * Volumes: the Music slider is the game's own music volume (as the Overview's Music Volume).
+ * The other three scale what the game asks for: sound effects (Miles "quick" sounds), dialogue
+ * (the Miles stream of a voice\ file) and cutscenes (Bink videos), on top of the game's Sound
+ * Volume. They are kept in <overlay>\data2\recomp_audio.txt.
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "runtime.h"
+#include "hle.h"
+#include "lifted.h"
+
+void lf_550b61(rt_cpu *cpu);
+void lf_4f1f40(rt_cpu *cpu);
+void f_4e8520(rt_cpu *cpu);
+void f_5140b0(rt_cpu *cpu);
+
+enum { FX, MUSIC, VOICE, CUT, NROW };
+enum { PAGE = 0x1e37, ID_LABEL = 0x1f01, ID_SLIDER = 0x1f11, ID_VALUE = 0x1f21, TXT = 0x7f00 };
+static const int row_y[NROW] = { 270, 390, 510, 630 };
+static int vol[NROW] = { 100, -1, 100, 100 };   /* percent; music is the game's own setting */
+
+/* ------------------------------------------------------------------ settings file */
+static void load_vols(void) {
+    static int done;
+    if (done++) return;
+    char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\data2\\recomp_audio.txt", vfs_root());
+    FILE *f = fopen(p, "r");
+    if (!f) return;
+    char k[32]; int v;
+    while (fscanf(f, "%31s %d", k, &v) == 2) {
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        if (!strcmp(k, "effects")) vol[FX] = v;
+        else if (!strcmp(k, "dialogue")) vol[VOICE] = v;
+        else if (!strcmp(k, "cutscenes")) vol[CUT] = v;
+    }
+    fclose(f);
+    rt_log("audio: effects %d%%, dialogue %d%%, cutscenes %d%%\n", vol[FX], vol[VOICE], vol[CUT]);
+}
+static void save_vols(void) {
+    char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\data2\\recomp_audio.txt", vfs_root());
+    FILE *f = fopen(p, "w");
+    if (f) { fprintf(f, "effects %d\ndialogue %d\ncutscenes %d\n", vol[FX], vol[VOICE], vol[CUT]); fclose(f); }
+}
+
+/* ------------------------------------------------------------------ texts (0x4f1f40) */
+static const char *const texts[] = {
+    [0x00] = "Audio",
+    [0x10] = "Sound Effects", "Music", "Dialogue", "Cutscenes",
+    [0x20] = "Sets the volume of sound effects: buildings, people, nature and the interface.",
+             "Sets the volume of the background music.",
+             "Sets the volume of spoken dialogue: the radio announcer, your citizens and the tutorial.",
+             "Sets the volume of the videos: the intro, the cutscenes and the moving menu backgrounds.",
+};
+/* 0x4f1f40, text by id (ECX); ids TXT.. are ours */
+void f_4f1f40(rt_cpu *cpu) {
+    uint32_t id = cpu->ECX - TXT;
+    if (id < sizeof texts / sizeof texts[0] && texts[id]) { cpu->EAX = (uint32_t)(uintptr_t)texts[id]; cpu->ESP += 4; return; }
+    lf_4f1f40(cpu);
+}
+
+/* ------------------------------------------------------------------ copying the book's records */
+static uint8_t *cap; static size_t ncap, capcap;     /* the bytes of the book's records */
+static size_t rec_at[512]; static int nrec;          /* where each record starts in cap */
+static int capturing;
+static uint32_t last_fd; static int64_t stream_fd = -1;    /* the window file (an image a control loads is read in between) */
+static uint8_t *inj; static size_t ninj, injcap, injpos; static int injecting;
+static int have_tab;                                 /* the book being built has the Audio controls */
+
+static void buf_add(uint8_t **b, size_t *n, size_t *cap_, const void *p, size_t k) {
+    if (*n + k > *cap_) { *cap_ = (*n + k) * 2 + 4096; *b = realloc(*b, *cap_); }
+    memcpy(*b + *n, p, k); *n += k;
+}
+
+/* 0x550b61, _read(fd, buf, n) */
+void f_550b61(rt_cpu *cpu) {
+    uint32_t fd = M32(cpu->ESP + 4), buf = M32(cpu->ESP + 8), n = M32(cpu->ESP + 12);
+    if (injecting && fd == (uint32_t)stream_fd) {
+        size_t k = ninj - injpos < n ? ninj - injpos : n;
+        memcpy((void *)(uintptr_t)buf, inj + injpos, k); injpos += k;
+        if (injpos >= ninj) injecting = 0;
+        cpu->EAX = (uint32_t)k; cpu->ESP += 4;
+        return;
+    }
+    lf_550b61(cpu);
+    last_fd = fd;
+    if (capturing && (int32_t)cpu->EAX > 0 && (stream_fd == -1 || fd == (uint32_t)stream_fd))
+        buf_add(&cap, &ncap, &capcap, (const void *)(uintptr_t)buf, cpu->EAX);
+}
+
+/* called from hook_4e87c0 (uiscale.c): a .WIN window starts loading; from = its caller */
+void audio_win_load(uint32_t from) {
+    capturing = from == 0x491b33;   /* the settings book */
+    ncap = 0; nrec = 0; stream_fd = -1; injecting = 0;
+    if (capturing) have_tab = 0;
+}
+
+/* where a record's own fields start (after marker, type and the three tagged blobs) */
+static size_t body_of(const uint8_t *r, size_t len) {
+    size_t o = 8;
+    for (int i = 0; i < 3; i++) {
+        if (o + 8 > len) return 0;
+        uint32_t tag, n; memcpy(&tag, r + o, 4); memcpy(&n, r + o + 4, 4);
+        if (tag < 0xbb8 || tag > 0xbbf || o + 8 + n > len) return 0;
+        o += 8 + n;
+    }
+    return o + 16 <= len ? o : 0;
+}
+static int find_rec(uint16_t id, size_t *a, size_t *len, size_t *body) {
+    for (int i = 0; i < nrec; i++) {
+        size_t s = rec_at[i], e = i + 1 < nrec ? rec_at[i + 1] : ncap - 4;
+        size_t b = body_of(cap + s, e - s);
+        uint16_t rid; if (b) memcpy(&rid, cap + s + b, 2);
+        if (b && rid == id) { *a = s; *len = e - s; *body = b; return 1; }
+    }
+    return 0;
+}
+/* a copy of the record of control `from`: new id, the Audio page, row y; the text id `txt`
+ * (the label's text or the slider's tooltip), if any, replaced by `ntxt` */
+static int clone(uint16_t from, uint16_t id, int y, uint16_t txt, uint16_t ntxt) {
+    size_t a, len, b;
+    if (!find_rec(from, &a, &len, &b)) { rt_log("audio: settings.win has no control %u\n", from); return 0; }
+    uint8_t r[1024];
+    if (len > sizeof r) return 0;
+    memcpy(r, cap + a, len);
+    uint16_t page = PAGE, yy = (uint16_t)y;
+    memcpy(r + b, &id, 2); memcpy(r + b + 5, &page, 2); memcpy(r + b + 9, &yy, 2);
+    /* "Sound Effects" is longer than the Overview's labels: labels 120 wider (they are
+     * right-aligned), sliders and values 120 to the right */
+    int16_t x, w; memcpy(&x, r + b + 7, 2); memcpy(&w, r + b + 11, 2);
+    if (id < ID_SLIDER) w += 120; else x += 120;
+    memcpy(r + b + 7, &x, 2); memcpy(r + b + 11, &w, 2);
+    if (txt) {
+        int done = 0;
+        for (size_t o = b + 16; o + 2 <= len; o++) {
+            uint16_t v; memcpy(&v, r + o, 2);
+            if (v == txt) { memcpy(r + o, &ntxt, 2); done = 1; break; }
+        }
+        if (!done) { rt_log("audio: control %u: text %u not found\n", from, txt); return 0; }
+    }
+    buf_add(&inj, &ninj, &injcap, r, len);
+    return 1;
+}
+
+/* 0x4e88a5: the window loader has read the next record's marker ([ESP+0x18]); 0x7d4 ends the window */
+void hook_4e88a5(rt_cpu *cpu) {
+    if (!capturing) return;
+    uint32_t marker = M32(cpu->ESP + 0x18);
+    if (stream_fd == -1) { stream_fd = last_fd; ncap = 0; buf_add(&cap, &ncap, &capcap, &marker, 4); }
+    if (marker != 0x7d4) { if (nrec < 512) rec_at[nrec++] = ncap - 4; return; }
+    capturing = 0;
+    if (getenv("TROPICO_NO_AUDIO_TAB")) return;
+    load_vols();
+    ninj = 0; injpos = 0;
+    int ok = 1;
+    for (int r = 0; r < NROW && ok; r++) {
+        ok &= clone(0x1e69, (uint16_t)(ID_LABEL + r), row_y[r], 0x0b18, (uint16_t)(TXT + 0x10 + r));   /* "Music Volume" */
+        ok &= clone(0x1e83, (uint16_t)(ID_SLIDER + r), row_y[r], 0x0b19, (uint16_t)(TXT + 0x20 + r)); /* its tooltip */
+        ok &= clone(0x1e84, (uint16_t)(ID_VALUE + r), row_y[r], 0, 0);
+    }
+    if (!ok) { rt_log("audio: no Audio tab (settings.win not as expected)\n"); return; }
+    uint32_t end = 0x7d4;
+    buf_add(&inj, &ninj, &injcap, &end, 4);
+    /* the loader goes on with the first new record: its marker instead of the end, the rest from inj */
+    memcpy(&marker, inj, 4);
+    W32(cpu->ESP + 0x18, marker);
+    injpos = 4; injecting = 1;
+    have_tab = 1;
+    W32(0x59b8c4 + 3 * 4, TXT);     /* tab 4's label */
+    rt_log("audio: Audio tab added to the settings (%u bytes of controls)\n", (unsigned)(ninj - 4));
+}
+
+/* 0x491937, tab layout (0x4917b0): tabs 4 and 5 (EDI = 3, 4) are hidden next; keep tab 4 */
+void hook_491937(rt_cpu *cpu) {
+    if (have_tab && cpu->EDI == 3) cpu->EDI = 2;
+}
+
+/* ------------------------------------------------------------------ the sliders */
+static void win_msg(rt_cpu *cpu, uint32_t msg, uint32_t id, uint32_t v) {
+    uint32_t w = M32(0x5f8014);
+    if (!w) return;
+    rt_cpu save = *cpu;
+    cpu->ESP -= 0x40;
+    cpu->ESP -= 4; W32(cpu->ESP, 0);
+    cpu->ESP -= 4; W32(cpu->ESP, v);
+    cpu->ESP -= 4; W32(cpu->ESP, id);
+    cpu->ESP -= 4; W32(cpu->ESP, msg);
+    cpu->ESP -= 4; W32(cpu->ESP, 0x491d19u);
+    cpu->ECX = w;
+    f_4e8520(cpu);
+    *cpu = save;
+}
+static int music_vol(void) { uint32_t c = M32(0x612fec); return c ? (int32_t)M32(c + 0x60) : 0; }
+static char vtext[NROW][16];
+static void show_row(rt_cpu *cpu, int r) {
+    int v = r == MUSIC ? music_vol() : vol[r];
+    snprintf(vtext[r], sizeof vtext[r], "%d%%", v);
+    win_msg(cpu, 0x66, ID_SLIDER + r, (uint32_t)v);
+    win_msg(cpu, 0x71, ID_VALUE + r, (uint32_t)(uintptr_t)vtext[r]);
+}
+/* 0x490a60: the book shows the current settings; ours too (the guard [0x5f801c] keeps the
+ * value messages from coming back to the handler as changes) */
+void hook_490a60(rt_cpu *cpu) {
+    if (!have_tab || !M32(0x5f8014)) return;
+    W32(0x5f801c, M32(0x5f801c) + 1);
+    for (int r = 0; r < NROW; r++) show_row(cpu, r);
+    W32(0x5f801c, M32(0x5f801c) - 1);
+}
+/* 0x491d14: the book has registered its handlers (0x401a2d -> 0x491280); ours too */
+void hook_491d14(rt_cpu *cpu) {
+    if (!have_tab) return;
+    for (int r = 0; r < NROW; r++) win_msg(cpu, 0x8d, ID_SLIDER + r, 0x401a2du);
+}
+static void apply_all(void);
+/* 0x491280: a settings control changed (ECX the control, EDX its value) */
+void hook_491280(rt_cpu *cpu) {
+    if (!have_tab || M32(0x5f801c) || !cpu->ECX) return;
+    int r = (int)M16(cpu->ECX + 4) - ID_SLIDER;
+    if (r < 0 || r >= NROW) return;
+    int v = (int32_t)cpu->EDX;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    if (r == MUSIC) {
+        /* as the Overview's Music Volume (0x1e83): 0x5140b0(ECX volume, EDX -1, push -1) */
+        rt_cpu save = *cpu;
+        cpu->ESP -= 0x40;
+        cpu->ESP -= 4; W32(cpu->ESP, 0xffffffffu);
+        cpu->ESP -= 4; W32(cpu->ESP, 0x4912e3u);
+        cpu->ECX = (uint32_t)v; cpu->EDX = 0xffffffffu;
+        f_5140b0(cpu);
+        *cpu = save;
+    } else {
+        vol[r] = v;
+        save_vols();
+        apply_all();
+    }
+    W32(0x5f801c, M32(0x5f801c) + 1);
+    show_row(cpu, r);
+    W32(0x5f801c, M32(0x5f801c) - 1);
+}
+
+/* ------------------------------------------------------------------ Miles and Bink */
+typedef struct { uint32_t h; int voice, game; } stream_t;   /* game: the volume the game asked for */
+static stream_t streams[16];
+typedef struct { uint32_t h; int game, pan, set; } sample_t;
+static sample_t samples[256];
+static uint32_t binks[8];
+
+static int scaled(int game, int r) { load_vols(); return (game * vol[r] + 50) / 100; }
+static uint32_t real(const char *name) {
+    int i = hle_index(name);
+    return i >= 0 ? hle_real[i] : 0;
+}
+static int alog(void) { static int on = -1; if (on < 0) on = getenv("TROPICO_AUDIO_LOG") != NULL; return on; }
+static void set_stream(uint32_t h, int v) {
+    if (alog()) rt_log("audio: stream %08x volume %d\n", h, v);
+    static uint32_t fn; if (!fn) fn = real("_AIL_set_stream_volume@8");
+    hle_unlock(); ((void (__stdcall *)(uint32_t, int))(uintptr_t)fn)(h, v); hle_lock();
+}
+static void set_sample(uint32_t h, int v, int pan) {
+    if (alog()) rt_log("audio: sound %08x volume %d pan %d\n", h, v, pan);
+    static uint32_t fn; if (!fn) fn = real("_AIL_quick_set_volume@12");
+    hle_unlock(); ((void (__stdcall *)(uint32_t, int, int))(uintptr_t)fn)(h, v, pan); hle_lock();
+}
+static void set_bink(uint32_t b) {
+    static FARPROC fn; static int tried;
+    if (!tried++) { HMODULE m = GetModuleHandleA("binkw32.dll"); if (m) fn = GetProcAddress(m, "_BinkSetVolume@8"); }
+    if (!fn || !b) return;
+    load_vols();
+    if (alog()) rt_log("audio: video %08x volume %d\n", b, 32768 * vol[CUT] / 100);
+    hle_unlock(); ((void (__stdcall *)(uint32_t, int))fn)(b, 32768 * vol[CUT] / 100); hle_lock();
+}
+static sample_t *sample_of(uint32_t h, int add) {
+    sample_t *fr = NULL;
+    for (int i = 0; i < 256; i++) { if (samples[i].h == h) return &samples[i]; if (!samples[i].h && !fr) fr = &samples[i]; }
+    if (add && fr) { memset(fr, 0, sizeof *fr); fr->h = h; return fr; }
+    return NULL;
+}
+static void apply_all(void) {
+    for (int i = 0; i < 16; i++) if (streams[i].h && streams[i].voice) set_stream(streams[i].h, scaled(streams[i].game, VOICE));
+    for (int i = 0; i < 256; i++) if (samples[i].h) set_sample(samples[i].h, scaled(samples[i].set ? samples[i].game : 127, FX), samples[i].set ? samples[i].pan : 64);
+    for (int i = 0; i < 8; i++) if (binks[i]) set_bink(binks[i]);
+}
+
+void hle_AIL_open_stream(void) {
+    static uint32_t fn; if (!fn) fn = real("_AIL_open_stream@12");
+    uint32_t dig = ARG(0), name = ARG(1), mem = ARG(2);
+    hle_unlock();
+    uint32_t h = ((uint32_t (__stdcall *)(uint32_t, uint32_t, uint32_t))(uintptr_t)fn)(dig, name, mem);
+    hle_lock();
+    if (h) {
+        int voice = name && _strnicmp((const char *)(uintptr_t)name, "voice", 5) == 0;
+        stream_t *s = NULL;
+        for (int i = 0; i < 16 && !s; i++) if (!streams[i].h || streams[i].h == h) s = &streams[i];
+        if (s) { s->h = h; s->voice = voice; s->game = 127; }
+        if (voice) set_stream(h, scaled(127, VOICE));
+        static int logged;
+        if (logged++ < 40) rt_log("audio: stream %s (%s)\n", (const char *)(uintptr_t)name, voice ? "dialogue" : "music");
+    }
+    HLE_RET(h, 3);
+}
+void hle_AIL_close_stream(void) {
+    static uint32_t fn; if (!fn) fn = real("_AIL_close_stream@4");
+    uint32_t h = ARG(0);
+    for (int i = 0; i < 16; i++) if (streams[i].h == h) streams[i].h = 0;
+    hle_unlock(); ((void (__stdcall *)(uint32_t))(uintptr_t)fn)(h); hle_lock();
+    HLE_RET(0, 1);
+}
+void hle_AIL_set_stream_volume(void) {
+    uint32_t h = ARG(0); int v = (int32_t)ARG(1);
+    for (int i = 0; i < 16; i++) if (streams[i].h == h && streams[i].voice) { streams[i].game = v; v = scaled(v, VOICE); }
+    set_stream(h, v);
+    HLE_RET(0, 2);
+}
+void hle_AIL_quick_set_volume(void) {
+    uint32_t h = ARG(0); int v = (int32_t)ARG(1), pan = (int32_t)ARG(2);
+    sample_t *s = sample_of(h, 1);
+    if (s) { s->game = v; s->pan = pan; s->set = 1; }
+    set_sample(h, scaled(v, FX), pan);
+    HLE_RET(0, 3);
+}
+void hle_AIL_quick_play(void) {
+    static uint32_t fn; if (!fn) fn = real("_AIL_quick_play@8");
+    uint32_t h = ARG(0), loop = ARG(1);
+    sample_t *s = sample_of(h, 1);
+    if (s && !s->set && vol[FX] != 100) set_sample(h, scaled(127, FX), 64);   /* never given a volume: full */
+    hle_unlock();
+    uint32_t r = ((uint32_t (__stdcall *)(uint32_t, uint32_t))(uintptr_t)fn)(h, loop);
+    hle_lock();
+    HLE_RET(r, 2);
+}
+void hle_AIL_quick_unload(void) {
+    static uint32_t fn; if (!fn) fn = real("_AIL_quick_unload@4");
+    uint32_t h = ARG(0);
+    sample_t *s = sample_of(h, 0);
+    if (s) s->h = 0;
+    hle_unlock(); ((void (__stdcall *)(uint32_t))(uintptr_t)fn)(h); hle_lock();
+    HLE_RET(0, 1);
+}
+/* from hle_BinkOpen: a video opened */
+void audio_bink_open(uint32_t b) {
+    int i = 0;
+    while (i < 8 && binks[i]) i++;
+    if (i == 8) { memmove(binks, binks + 1, 7 * sizeof *binks); i = 7; }
+    binks[i] = b;
+    load_vols();
+    if (vol[CUT] != 100) set_bink(b);
+}
+void hle_BinkClose(void) {
+    static uint32_t fn; if (!fn) fn = real("_BinkClose@4");
+    uint32_t b = ARG(0);
+    for (int i = 0; i < 8; i++) if (binks[i] == b) binks[i] = 0;
+    hle_unlock(); ((void (__stdcall *)(uint32_t))(uintptr_t)fn)(b); hle_lock();
+    HLE_RET(0, 1);
+}

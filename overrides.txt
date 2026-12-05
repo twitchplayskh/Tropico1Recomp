@@ -13,3 +13,5 @@
 511b80   # image free: release scaled UI art (res.c)
 4ef4b0   # resource load by name: scale .imm UI art right after loading (res.c)
 501b90   # sprite draw: the HUD panel picture drawn as two pieces at the screen corners (uiscale.c)
+550b61   # C library _read: copies the settings book records as they load (audio.c)
+4f1f40   # text by id: the Audio tab texts (audio.c)
