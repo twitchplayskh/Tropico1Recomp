@@ -81,12 +81,45 @@ void hle_SetWindowLongA(void) {
 
 /* ---------------- input & timing: routed through the scripted test harness */
 int ui_hotkey(uint32_t msg, uint32_t vk, int ctrl);   /* uiscale.c */
+
+/* Full screen is a window covering its monitor (no real mode change), so with more than one
+ * monitor the pointer could leave it onto the next screen and edge scrolling stopped there.
+ * While a window of ours covering a whole monitor is in front, the pointer is kept inside it;
+ * released when another window comes to the front (Alt+Tab) or we are windowed. Checked about
+ * ten times a second, as Windows drops the clip on focus changes. */
+static void cursor_clip_tick(void) {
+    static DWORD last; static int clipped;
+    DWORD now = GetTickCount();
+    if (now - last < 100) return;
+    last = now;
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    RECT wr; MONITORINFO mi = { sizeof mi };
+    int want = fg && pid == GetCurrentProcessId() && !IsIconic(fg) && GetWindowRect(fg, &wr) &&
+               GetMonitorInfoA(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mi) &&
+               wr.left <= mi.rcMonitor.left && wr.top <= mi.rcMonitor.top &&
+               wr.right >= mi.rcMonitor.right && wr.bottom >= mi.rcMonitor.bottom &&
+               GetSystemMetrics(SM_CMONITORS) > 1;
+    if (want) {
+        RECT cur;
+        if (!clipped || !GetClipCursor(&cur) || !EqualRect(&cur, &mi.rcMonitor)) {
+            ClipCursor(&mi.rcMonitor);
+            if (!clipped) rt_log("cursor: kept on the game's monitor\n");
+            clipped = 1;
+        }
+    } else if (clipped) {
+        ClipCursor(NULL); clipped = 0;
+    }
+}
+
 void hle_PeekMessageA(void) {
     uint32_t msg = ARG(0), hwnd = ARG(1), fmin = ARG(2), fmax = ARG(3), rem = ARG(4);
     int handled = 0;
     hle_unlock();
     int r = harness_peek_message((void *)(uintptr_t)msg, hwnd, fmin, fmax, rem, &handled);
     if (!handled) {
+        cursor_clip_tick();
         MSG *m = (MSG *)(uintptr_t)msg;
         r = PeekMessageA(m, (HWND)(uintptr_t)hwnd, fmin, fmax, rem);
         /* real mouse input while the image is scaled: client coords -> game coords */

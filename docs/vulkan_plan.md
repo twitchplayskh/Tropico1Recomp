@@ -67,3 +67,17 @@ off. Shoreline surf still differs (software draws a dithered sand edge, hardware
 - Point lists and untransformed vertices are not drawn (not used by the engine; logged once).
 - The 32-bit Vulkan validation layer is not installed (`TROPICO_VK_VALIDATE=1` falls back).
 - Live (unscripted) play has not been timed; mailbox present with the 64 Hz pacer is the default.
+
+## Image memory pool (zoom stalls)
+A zoom makes ~700 new textures and frees the ~700 of the old zoom level. With one
+vkAllocateMemory per image the first frame took ~70 ms in allocation, and the frame that freed
+the old ones (reap) ~200 ms in vkFreeMemory, so the island stood still for a third of a second
+on every zoom step. vk_gpu.c now gives images up to 16 MB power-of-two pieces of 64 MB blocks
+(a free list per size); larger ones (the game image, render targets) keep their own memory.
+After it the worst frame of a zoom step is ~45 ms.
+
+## Pointer on multi-monitor setups
+Full screen is a window covering its monitor, so the pointer could leave onto another monitor
+and edge scrolling stopped. hle_custom.c (cursor_clip_tick, from PeekMessageA) clips the pointer
+to the monitor while a window of ours covering it is in front and more than one monitor is
+attached; it lets go when another window comes to the front.
