@@ -10,7 +10,7 @@ renderer is replaced by Vulkan. On top of that come:
   the screen corners and the island fills the space between.
 - **A resolution selector** in the settings with one position per resolution; F6/F7 step
   through the same list.
-- Hardware 3D at any resolution, Alt+Tab and screenshot tools handled, the game's own
+- Hardware 3D at any resolution (Settings, Graphics; recommended at 4K), Alt+Tab and screenshot tools handled, the game's own
   PrintScreen screenshots working again.
 
 **This repository contains no part of the game.** You need your own copy of Tropico (the GOG
@@ -36,7 +36,6 @@ unpacked folder.
 |---|---|
 | Ctrl+Minus / Ctrl+Plus | interface size |
 | F6 / F7 | previous / next resolution |
-| F3 | hardware / software 3D |
 | F4 | windowed / full screen |
 
 ## How it works

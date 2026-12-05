@@ -76,6 +76,41 @@ static VkDeviceMemory alloc_mem(VkMemoryRequirements *mr, VkMemoryPropertyFlags 
     VkDeviceMemory m; CK(vkAllocateMemory(dev, &ai, NULL, &m));
     return m;
 }
+/* Image memory pool. A zoom makes ~700 textures and frees the ~700 of the old zoom level;
+ * one vkAllocateMemory / vkFreeMemory each cost ~70 ms and ~200 ms in a single frame, and
+ * the people on the island visibly stopped. Images up to 16 MB now take power-of-two pieces
+ * of 64 MB blocks (a free list per size), and freeing one only returns its piece. */
+#define POOL_BLOCK (64u << 20)
+#define POOL_MAX (16u << 20)
+typedef struct { VkDeviceMemory mem; uint32_t off; } piece;
+static struct { VkDeviceMemory mem; uint32_t used; } pblk[64];
+static int npblk;
+static uint32_t pool_type = ~0u;
+static piece *pfree[32]; static int npfree[32], cpfree[32];
+static int pool_alloc(const VkMemoryRequirements *mr, VkDeviceMemory *mem, uint32_t *off) {
+    if (mr->size > POOL_MAX) return -1;
+    uint32_t type = mem_type(mr->memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (pool_type == ~0u) pool_type = type;
+    if (type != pool_type) return -1;
+    uint64_t need = mr->size > mr->alignment ? mr->size : mr->alignment;
+    int c = 12; while ((1ull << c) < need) c++;
+    if (npfree[c]) { piece p = pfree[c][--npfree[c]]; *mem = p.mem; *off = p.off; return c; }
+    uint32_t sz = 1u << c;
+    if (!npblk || ((pblk[npblk - 1].used + sz - 1) & ~(sz - 1)) + sz > POOL_BLOCK) {
+        if (npblk == 64) return -1;
+        VkMemoryAllocateInfo ai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, POOL_BLOCK, pool_type };
+        if (vkAllocateMemory(dev, &ai, NULL, &pblk[npblk].mem) != VK_SUCCESS) return -1;
+        pblk[npblk++].used = 0;
+    }
+    uint32_t at = (pblk[npblk - 1].used + sz - 1) & ~(sz - 1);
+    pblk[npblk - 1].used = at + sz;
+    *mem = pblk[npblk - 1].mem; *off = at;
+    return c;
+}
+static void pool_free(VkDeviceMemory mem, uint32_t off, int c) {
+    if (npfree[c] == cpfree[c]) { cpfree[c] = cpfree[c] ? cpfree[c] * 2 : 256; pfree[c] = realloc(pfree[c], cpfree[c] * sizeof(piece)); }
+    pfree[c][npfree[c]++] = (piece){ mem, off };
+}
 typedef struct { VkBuffer buf; VkDeviceMemory mem; uint8_t *ptr; uint32_t size; } hbuf;
 static void hbuf_new(hbuf *b, uint32_t size, VkBufferUsageFlags usage) {
     VkBufferCreateInfo bi = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, size, usage, VK_SHARING_MODE_EXCLUSIVE };
@@ -106,13 +141,14 @@ static frame_t fr[NFRAMES];
 static int fi, recording;
 static uint64_t serial_next = 1, done_serial;
 
-typedef struct { VkImage img; VkImageView view; VkDeviceMemory mem; int slot; uint64_t serial; } dead_t;
+typedef struct { VkImage img; VkImageView view; VkDeviceMemory mem; int slot; uint64_t serial; uint32_t poff; int pcls; } dead_t;
 static dead_t *dead; static int ndead, cap_dead;
 static int slot_free[4096], nslot_free; static uint64_t slot_serial[4096]; static int slot_next;
 
 struct vkg_image {
     VkImage img; VkDeviceMemory mem; VkImageView view;
     int kind, w, h, slot;
+    uint32_t poff; int pcls;              /* piece of the image pool, or pcls -1: own memory */
     VkImageLayout layout;
 };
 static vkg_image *screen, *cur_rt;
@@ -128,7 +164,8 @@ static void reap(void) {
         if (d->serial > done_serial) { dead[j++] = *d; continue; }
         if (d->view) vkDestroyImageView(dev, d->view, NULL);
         if (d->img) vkDestroyImage(dev, d->img, NULL);
-        if (d->mem) vkFreeMemory(dev, d->mem, NULL);
+        if (d->pcls >= 0) pool_free(d->mem, d->poff, d->pcls);
+        else if (d->mem) vkFreeMemory(dev, d->mem, NULL);
     }
     ndead = j;
 }
@@ -235,8 +272,9 @@ vkg_image *vkg_image_new(int kind, int w, int h) {
         VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED };
     CK(vkCreateImage(dev, &ci, NULL, &im->img));
     VkMemoryRequirements mr; vkGetImageMemoryRequirements(dev, im->img, &mr);
-    im->mem = alloc_mem(&mr, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    CK(vkBindImageMemory(dev, im->img, im->mem, 0));
+    im->pcls = pool_alloc(&mr, &im->mem, &im->poff);
+    if (im->pcls < 0) { im->mem = alloc_mem(&mr, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT); im->poff = 0; }
+    CK(vkBindImageMemory(dev, im->img, im->mem, im->poff));
     VkImageViewCreateInfo vi = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, im->img, VK_IMAGE_VIEW_TYPE_2D,
         VK_FORMAT_B8G8R8A8_UNORM, { 0 }, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
     CK(vkCreateImageView(dev, &vi, NULL, &im->view));
@@ -269,7 +307,7 @@ void vkg_image_free(vkg_image *im) {
     if (im == cur_rt) end_rendering();
     uint64_t s = recording ? fr[fi].serial : serial_next - 1;
     if (ndead == cap_dead) { cap_dead = cap_dead ? cap_dead * 2 : 256; dead = realloc(dead, cap_dead * sizeof *dead); }
-    dead[ndead++] = (dead_t){ im->img, im->view, im->mem, im->slot, s };
+    dead[ndead++] = (dead_t){ im->img, im->view, im->mem, im->slot, s, im->poff, im->pcls };
     if (im->slot >= 0) { slot_serial[im->slot] = s; slot_free[nslot_free++] = im->slot; }
     free(im);
 }

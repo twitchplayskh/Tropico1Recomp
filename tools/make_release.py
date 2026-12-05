@@ -71,8 +71,8 @@ release). The first start turns it into the recompiled game; that takes about a 
 Your game folder is only read. The recompiled game is made in the "game" folder here, and
 your settings and saves go to game\\out\\gamedata.
 
-Keys: Ctrl+Minus / Ctrl+Plus interface size, F6 / F7 resolution, F3 hardware / software 3D,
-F4 windowed / full screen.
+Keys: Ctrl+Minus / Ctrl+Plus interface size, F6 / F7 resolution, F4 windowed / full screen.
+At 4K, hardware 3D (Settings, Graphics) keeps the game at full speed.
 
 Source code: the Tropico1Recomp repository on GitHub.
 
