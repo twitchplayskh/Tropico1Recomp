@@ -38,6 +38,10 @@ The release bundles everything the build needs (Python with pypcode, and a C com
 nothing else has to be installed. Settings and saves go to `game\out\gamedata` inside the
 unpacked folder.
 
+From version 1.1.0 the launcher looks for a newer release here when it starts. If there is one,
+it asks; on **Update now** it downloads and installs it and starts again. The game is then built
+once more (the button says **Build & Play** until it is), and your saves and settings stay.
+
 | Key | |
 |---|---|
 | Ctrl+Minus / Ctrl+Plus | interface size |
@@ -97,6 +101,11 @@ It copies the sources, the recipe and the launcher, compiles `Tropico Recomp.exe
 embeddable Python with pypcode and Tk and a trimmed llvm-mingw, writes the licence notices,
 and refuses the folder if any copied file holds a piece of the game's code or data (it checks
 samples of every section of `Tropico.EXE`).
+
+To publish an update: raise `VERSION` in `tools/launcher.py`, make the release zip with that
+version in its name (`Tropico1Recomp-1.2.0-win.zip`), and publish a GitHub release tagged with
+the version (`1.2.0`) with the zip attached. Launchers of older versions offer it on their
+next start.
 
 ## Third-party code
 

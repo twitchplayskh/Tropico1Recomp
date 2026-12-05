@@ -14,6 +14,8 @@ usage: launcher.py                     window
        launcher.py --game DIR [--build] [--play] [--rebuild]     no window"""
 import argparse, glob, hashlib, json, os, subprocess, sys, threading
 
+VERSION = '1.1.0'   # this release; the launcher offers any newer GitHub release (tools/updater.py)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECIPE = os.path.join(ROOT, 'tools', 'recipe', 'tropico.recipe')
 OUT = os.path.join(ROOT, 'game')
@@ -96,7 +98,7 @@ def check_game(d):
 def is_built(d):
     try: st = json.load(open(STAMP))
     except Exception: return False
-    return st.get('exe') == recipe_sha() and st.get('tree') == tree_sha() and \
+    return st.get('exe') == recipe_sha() and st.get('tree') == tree_sha() and st.get('version') == VERSION and \
         os.path.exists(os.path.join(OUT, 'Tropico_recomp.exe')) and os.path.exists(os.path.join(OUT, 'tropico_core.dll'))
 
 def build(d, log, rebuild=False):
@@ -115,7 +117,7 @@ def build(d, log, rebuild=False):
     if p.wait():
         log('build failed\n'); return False
     with open(os.path.join(OUT, 'tropico_recomp.cfg'), 'w') as f: f.write(f'game_dir={d}\n')
-    json.dump({'exe': recipe_sha(), 'tree': tree_sha()}, open(STAMP, 'w'))
+    json.dump({'exe': recipe_sha(), 'tree': tree_sha(), 'version': VERSION}, open(STAMP, 'w'))
     log('build finished\n')
     return True
 
@@ -236,8 +238,8 @@ def gui():
     blink = ttk.Button(prog, text='Show details', style='Link.TButton', command=toggle)
     # bottom bar
     bottom = ttk.Frame(wrap); bottom.pack(side='bottom', fill='x')
-    ttk.Label(bottom, text='Unofficial. Not affiliated with the makers of Tropico.\nYour game folder is only read; '
-              'the build goes into this folder.', style='Muted.TLabel', justify='left').pack(side='left')
+    ttk.Label(bottom, text=f'Version {VERSION}. Unofficial. Not affiliated with the makers of Tropico.\nYour game folder '
+              'is only read; the build goes into this folder.', style='Muted.TLabel', justify='left').pack(side='left')
     bmain = ttk.Button(bottom, text='Play', style='Accent.TButton'); bmain.pack(side='right')
     brebuild = ttk.Button(bottom, text='Rebuild', style='Ghost.TButton'); brebuild.pack(side='right', padx=(0, int(10 * sc)))
 
@@ -282,7 +284,79 @@ def gui():
     brebuild.configure(command=lambda: start_build(True, False))
     ent.bind('<FocusOut>', lambda e: refresh()); ent.bind('<Return>', lambda e: refresh())
     refresh()
+
+    # ------------------------------------------------------------ updates
+    def offer_update(rel):
+        if busy[0]: root.after(2000, lambda: offer_update(rel)); return   # not in the middle of a build
+        dlg = tk.Toplevel(root); dlg.title('Update available'); dlg.configure(bg=BG); dlg.transient(root)
+        dlg.resizable(False, False)
+        if os.path.exists(ico): dlg.iconbitmap(ico)
+        fr = ttk.Frame(dlg, padding=int(24 * sc)); fr.pack(fill='both', expand=True)
+        ttk.Label(fr, text='Update available', style='Title.TLabel').pack(anchor='w')
+        size = f' ({rel["size"] / (1 << 20):.0f} MB)' if rel.get('size') else ''
+        ttk.Label(fr, text=f'Version {rel["version"]} is out. You have version {VERSION}.\n\n'
+                  f'The launcher downloads it{size}, installs it and starts again.\n'
+                  'The game is then built again once (about a minute).\nYour saves and settings are kept.',
+                  style='Sub.TLabel', justify='left').pack(anchor='w', pady=(int(10 * sc), int(18 * sc)))
+        brow = ttk.Frame(fr); brow.pack(fill='x')
+        def go(): dlg.destroy(); start_update(rel)
+        ttk.Button(brow, text='Update now', style='Accent.TButton', command=go).pack(side='right')
+        ttk.Button(brow, text='Not now', style='Ghost.TButton', command=dlg.destroy).pack(side='right', padx=(0, int(10 * sc)))
+        def notes():
+            import webbrowser; webbrowser.open(rel['page'])
+        ttk.Button(brow, text="What's new", style='Link.TButton', command=notes).pack(side='left')
+        dlg.update_idletasks()
+        dlg.geometry(f'+{root.winfo_rootx() + (root.winfo_width() - dlg.winfo_width()) // 2}'
+                     f'+{root.winfo_rooty() + (root.winfo_height() - dlg.winfo_height()) // 3}')
+        dlg.grab_set(); dlg.focus_set()
+    def start_update(rel):
+        import updater
+        busy[0] = True; refresh()
+        pbar['value'] = 0; phase.set('Downloading the update')
+        pbar.pack(fill='x', pady=(int(8 * sc), int(4 * sc))); blink.pack(anchor='w')
+        def prog_(done, total):
+            def f():
+                if total: pbar['value'] = int(done * 1000 / total)
+                phase.set(f'Downloading the update: {done >> 20} of {total >> 20} MB' if total else
+                          f'Downloading the update: {done >> 20} MB')
+            root.after(0, f)
+        def run():
+            try:
+                upd = os.path.join(ROOT, 'update'); os.makedirs(upd, exist_ok=True)
+                zp = os.path.join(upd, rel['name'])
+                put(f'downloading {rel["url"]}\n')
+                updater.download(rel['url'], zp, prog_)
+                root.after(0, lambda: phase.set('Unpacking the update'))
+                new = updater.unpack(zp, os.path.join(upd, 'new'))
+                os.remove(zp)
+                put('starting the installer; the launcher restarts\n')
+                updater.start_apply(ROOT, new)
+                root.after(0, root.destroy)
+            except Exception as e:
+                err = str(e)
+                def fail():
+                    busy[0] = False; refresh()
+                    phase.set('The update failed: ' + err[:120]); put(f'update failed: {err}\n')
+                root.after(0, fail)
+        threading.Thread(target=run, daemon=True).start()
+    def check_updates():
+        try:
+            import updater
+            rel = updater.latest_release()
+            if rel and updater.newer(rel['version'], VERSION): root.after(0, lambda: offer_update(rel))
+        except Exception:
+            pass   # offline, rate-limited, GitHub down: try again next start
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    if is_release() and not os.environ.get('TROPICO_NO_UPDATE'):
+        import updater
+        updater.cleanup(ROOT)
+        threading.Thread(target=check_updates, daemon=True).start()
     root.mainloop()
+
+def is_release():
+    """True when running from a release folder with its bundled Python (the only setup updates replace)"""
+    py = os.path.join(ROOT, 'python')
+    return os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) == os.path.normcase(py)
 
 def main():
     ap = argparse.ArgumentParser()

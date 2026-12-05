@@ -32,6 +32,18 @@ the recipe and source tree a build was made from; Build turns into Rebuild once 
 runtime finds the game folder from TROPICO_DIR, then that cfg file, then its own folder if it
 holds Tropico.EXE. A clean build takes about a minute here (export, lift, 66 units).
 
+Updates (tools/updater.py): a release launcher asks the GitHub API for the latest release of
+twitchplayskh/Tropico1Recomp at start (in the background, silent when offline). A tag newer
+than `VERSION` in launcher.py, with a `*-win.zip` asset, is offered in a dialog. Update now
+downloads the zip to `update\`, unpacks it to `update\new`, copies the bundled Python to
+`update\py` and starts the new release's updater.py with it, then quits. The updater waits for
+the launcher's process to end, copies the files that differ, deletes the files the old
+release's `manifest.txt` lists and the new one does not, and starts `Tropico Recomp.exe`; the
+next launcher removes `update\`. `game\` (build, saves, settings), `build\` and
+`launcher.json` are never touched. The build stamp holds the version, so the game is built
+again after an update. TROPICO_UPDATE_API points the check at another URL (testing);
+TROPICO_NO_UPDATE turns it off.
+
 build.py takes the compiler from `toolchain\*\bin` when a release bundles llvm-mingw, else
 the PATH. `tools/run.py --bin DIR` runs the harness on a build in another folder.
 
