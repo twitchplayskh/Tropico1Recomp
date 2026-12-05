@@ -13,6 +13,12 @@ renderer is replaced by Vulkan. On top of that come:
 - Hardware 3D at any resolution (Settings, Graphics; recommended at 4K), Alt+Tab and screenshot tools handled, the game's own
   PrintScreen screenshots working again.
 
+
+<img width="1920" height="1080" alt="2026-12-04 20_28_24-Discord Overlay" src="https://github.com/user-attachments/assets/f88a9084-e557-494c-a4de-668064226cdd" />
+
+
+  
+
 **This repository contains no part of the game.** You need your own copy of Tropico (the GOG
 release, version 1.53). The game is rebuilt on your machine from your own `Tropico.EXE`; the
 recompiled game reads its data from your install and never writes into it.
