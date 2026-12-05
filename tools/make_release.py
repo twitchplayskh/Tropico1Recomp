@@ -22,7 +22,7 @@ out = os.path.abspath(a.out)
 if os.path.exists(out) and os.listdir(out): sys.exit(f'{out} is not empty')
 
 TOOLS = ['build.py', 'lift.py', 'export_pcode.py', 'make_host.py', 'gen_hle.py', 'hle_spec.txt', 'build_shaders.py',
-         'launcher.py', 'gen_panel_gap.py', 'make_recipe.py', 'launcher_stub.c', 'launcher_stub.rc', 'make_icon.py',
+         'launcher.py', 'updater.py', 'gen_panel_gap.py', 'make_recipe.py', 'launcher_stub.c', 'launcher_stub.rc', 'make_icon.py',
          'make_release.py']
 copied = []
 def cp(src, rel):
@@ -67,6 +67,9 @@ release). The first start turns it into the recompiled game; that takes about a 
 1. Start "Tropico Recomp.exe".
 2. It finds your Tropico install, or choose the folder with Browse.
 3. Press "Build & Play". Afterwards the button just says "Play".
+
+Updates: when a newer release is out on GitHub, the launcher offers it. It downloads and
+installs it and starts again; the game is then built once more. Saves and settings stay.
 
 Your game folder is only read. The recompiled game is made in the "game" folder here, and
 your settings and saves go to game\\out\\gamedata.
@@ -144,6 +147,16 @@ with open(os.path.join(out, 'NOTICES.txt'), 'w', newline='\r\n') as f:
             f.write(f'{what}\n' + ''.join(f'    {os.path.relpath(p, out)}\n' for p in files) + '\n')
     f.write('The Vulkan headers in third_party\\vulkan are under the Apache License 2.0 / MIT.\n')
 
+# ---------------------------------------------------------------- manifest
+# every file of the release: an update removes the files of the old release the new one lacks
+def release_files():
+    for dp, dn, fn in os.walk(out):
+        dn[:] = [d for d in dn if d not in ('build', 'game', 'update', '__pycache__')]
+        for f in fn:
+            if f != 'launcher.json': yield os.path.relpath(os.path.join(dp, f), out)
+with open(os.path.join(out, 'manifest.txt'), 'w', encoding='utf-8') as f:
+    f.write('\n'.join(sorted(set(release_files()) | {'manifest.txt'})) + '\n')
+
 # ---------------------------------------------------------------- zip
 if a.zip:
     import zipfile
@@ -151,7 +164,7 @@ if a.zip:
     n = 0
     with zipfile.ZipFile(a.zip, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for dp, dn, fn in os.walk(out):
-            dn[:] = [d for d in dn if d not in ('build', 'game', '__pycache__')]
+            dn[:] = [d for d in dn if d not in ('build', 'game', 'update', '__pycache__')]
             for f in fn:
                 if f == 'launcher.json': continue
                 p = os.path.join(dp, f)
