@@ -114,6 +114,14 @@ sprite keeps its Direct3D texture (cache entry at sprite +0x11, made by 0x4f9670
 at entry +0x14, each pointing back at the sprite from +0x25); when res.c rescales a sprite it
 detaches that entry so the engine makes a new texture, and the old tiles age out of the cache.
 
+The tutorial's red circles are frames of `tutref.imm` (one sprite per step, its offset placing
+the circle for the full-size 3200x2400 layout) on a full-screen picture, id 21000, that
+0x49f860 / 0x49c3a0 add over the game (frame in [0x59cd70] / [0x59bf68]). `pin_tutorial` moves
+that picture with whatever lies under the circle's centre: the smallest moved control there,
+else the panel's left or right piece, else a spot on the island, which keeps its full-size
+place on screen. While the UI is smaller the panel is drawn every frame, over the tutorial's
+window, so the picture draw (override `502660`) draws the circle again after the panel.
+
 `TROPICO_UI_DEBUG=1` logs window loads and every control added. The harness command `uistep N`
 does what the hotkeys do.
 

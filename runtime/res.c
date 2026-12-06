@@ -735,6 +735,7 @@ static void res_dump(void) {
     }
 }
 
+static uint32_t tutref_img;   /* tutref.imm, the tutorial's circles (res_tutref_box) */
 /* 0x4ef4b0 resource load by name (ECX = type, EDX = name; returns the object). An image
  * is loaded (0x510d70) before its table entry gets its name, so the UI check in f_510d70
  * misses first loads; scale ".imm" images here once the load has returned. */
@@ -748,12 +749,39 @@ void f_4ef4b0(rt_cpu *cpu) {
     size_t L = strlen(name);
     if (getenv("TROPICO_RES_DEBUG")) rt_log("res: load type %u '%s' -> %08x from %08x\n", type, name, img, ret);
     if (type != 0 || !img || L <= 4 || _stricmp(name + L - 4, ".imm")) return;
+    if (!_stricmp(name, "tutref.imm")) tutref_img = img;
     double f = ui_scale();
     if (fabs(f - 1) <= 0.001 && !sc_map.n) return;
     int before = sc_count;
     each_sprite(img, fix_sprite, f);
     static int logged;
     if (sc_count != before && logged++ < 40) rt_log("res: scaled %d sprites of %s (x%.3f)\n", sc_count - before, name, f);
+}
+
+/* The tutorial's red circles: tutref.imm holds one sprite per tutorial step (frame), a circle
+ * whose offset places it on the full 3200x2400 screen picture the tutorial lays over the game
+ * (0x49f860 / 0x49c3a0). uiscale.c moves that picture so the circle stays on what it marks. */
+static int art_base_w(void) {
+    int r = res_current();
+    static const char *const pre[] = { "06", "08", "10", "12", "16" };
+    if (r >= 0) for (int k = 0; k < 5; k++) if (!strcmp(res_tab[r].movie, pre[k])) return movie_base_w[k];
+    return 1024;
+}
+/* the circle of tutorial frame n in 3200x2400 layout units (as at full UI size); 0 if unknown */
+int res_tutref_box(int n, int *x, int *y, int *w, int *h) {
+    uint32_t img = tutref_img;
+    if (!img || n < 0 || n >= (int)M16(img + 0xc)) return 0;
+    uint32_t ents = M32(img); if (!ents) return 0;
+    uint32_t lv = M32(ents + 0x40 * n + 0x1e);
+    if (!lv || (int8_t)M8(ents + 0x40 * n + 0x12) < 1 || M8(lv + 5) < 1) return 0;
+    uint32_t s = M32(lv + 0x1a); if (!s) return 0;
+    scaled_t *e = ours(s, lv);
+    int16_t b[4];
+    for (int i = 0; i < 4; i++) b[i] = e ? e->oh[i] : (int16_t)M16(s + 2 * i);
+    if (b[2] <= 0 || b[3] <= 0) return 0;
+    double k = 3200.0 / art_base_w();
+    *x = (int)(b[0] * k); *y = (int)(b[1] * k); *w = (int)(b[2] * k); *h = (int)(b[3] * k);
+    return 1;
 }
 
 /* for uiscale.c (the band under the panel gap) */

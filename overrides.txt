@@ -15,3 +15,4 @@
 501b90   # sprite draw: the HUD panel picture drawn as two pieces at the screen corners (uiscale.c)
 550b61   # C library _read: copies the settings book records as they load (audio.c)
 4f1f40   # text by id: the Audio tab texts (audio.c)
+502660   # picture control draw: the HUD panel picture counts as in game; the tutorial's circle over the panel (uiscale.c)

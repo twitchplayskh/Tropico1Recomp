@@ -110,6 +110,7 @@ static uint32_t cur_win, cur_from;
 static uint32_t pic, pic_vt;                 /* the HUD's panel picture control */
 static int pin_have; static int16_t pin_x, pin_y;
 static uint32_t view, view_vt;               /* the HUD's island view control */
+static uint32_t tut, tut_vt, tut_parent; static int tut_frame; static int16_t tut_x0, tut_y0;   /* the tutorial's circle (pin_tutorial) */
 /* The panel (picture 333 and its controls, 3200 units wide) is split where its build buttons
  * end: the left piece (minimap, build buttons) keeps to the bottom left, the right piece
  * (parchment, dial, money and date) to the bottom right, with the island between them. */
@@ -259,6 +260,13 @@ void hook_4e8710(rt_cpu *cpu) {
     if (!c) return;
     int x = (int16_t)M16(c + 0xb), y = (int16_t)M16(c + 0xd), w = (int16_t)M16(c + 0xf), h = (int16_t)M16(c + 0x11);
     if (debug_on()) rt_log("ui:   child %08x of %08x id %u type %u rect %d %d %d %d\n", c, cpu->ECX, M16(c + 4), M16(c + 6), x, y, w, h);
+    uint32_t ret = M32(cpu->ESP);
+    if ((ret == 0x49f92a || ret == 0x49c4eb) && M16(c + 4) == 21000 && M16(c + 6) == 4) {   /* the tutorial's circle */
+        tut = c; tut_vt = M32(c); tut_x0 = (int16_t)x; tut_y0 = (int16_t)y;
+        tut_parent = cpu->ECX;
+        tut_frame = (int)M32(ret == 0x49f92a ? 0x59cd70 : 0x59bf68);
+        return;
+    }
     if (cpu->ECX != cur_win) return;
     if (settings_hidden(c)) return;
     if (is_placed(cur_win)) return;   /* placed windows move as a whole */
@@ -585,6 +593,50 @@ static int settings_hidden(uint32_t c) {
     return 1;
 }
 
+/* The tutorial's red circle: a full-screen picture (id 21000, 0x49f860 / 0x49c3a0) whose
+ * image is one frame of tutref.imm, a circle placed for the full-size layout (res_tutref_box).
+ * The picture goes where the thing under the circle's centre went: a moved control (the
+ * smallest one there), the panel's left or right piece, or a spot on the island (a farm, a
+ * church), which keeps the place on the screen it has at full size: the island is drawn at
+ * its own pixel size from the top left, whatever the UI size. */
+int res_tutref_box(int n, int *x, int *y, int *w, int *h);   /* res.c */
+static void tut_shift(int cx, int cy, int *dx, int *dy) {
+    *dx = *dy = 0;
+    if (!g_active) return;
+    const shifted_t *best = NULL;
+    long best_a = 0;
+    for (int i = 0; i < nsh; i++) {
+        const shifted_t *s = &sh[i];
+        if (s->ax == 3 || s->ay == 3 || !same(s, 1)) continue;   /* not the edge-scroll strips */
+        int ox, oy, dw, dh; offsets(s, &ox, &oy, &dw, &dh);
+        int w = (int16_t)M16(s->c + 0xf) - dw, h = (int16_t)M16(s->c + 0x11) - dh;
+        if (cx < s->x || cy < s->y || cx >= s->x + w || cy >= s->y + h) continue;
+        long a = (long)w * h;
+        if (!best || a < best_a) { best = s; best_a = a; }
+    }
+    if (best) { int dw, dh; offsets(best, dx, dy, &dw, &dh); return; }
+    if (cy >= 1390) { *dx = cx < PANEL_SPLIT ? 0 : g_ex; *dy = g_ey; return; }   /* the panel band */
+    *dx = (int)lround(cx / g_u - cx);
+    *dy = (int)lround(cy / g_u - cy);
+}
+static void pin_tutorial(void) {
+    if (M32(tut) != tut_vt || M16(tut + 4) != 21000) { tut = 0; return; }
+    int bx, by, bw, bh, dx = 0, dy = 0;
+    if (res_tutref_box(tut_frame, &bx, &by, &bw, &bh)) tut_shift(tut_x0 + bx + bw / 2, tut_y0 + by + bh / 2, &dx, &dy);
+    int x = (int16_t)M16(tut + 0xb), y = (int16_t)M16(tut + 0xd), tx = tut_x0 + dx, ty = tut_y0 + dy;
+    /* the window it lies in redraws only inside its rectangle at +0x1.. (x, y, w, h): that
+     * covers the larger virtual screen too, or a circle moved below 2400 would not show */
+    uint32_t p = tut_parent;
+    if (p && !M32(p + 1) && !M32(p + 5)) {
+        int32_t W = g_active ? 3200 + g_ex : 3200, H = g_active ? 2400 + g_ey : 2400;
+        if ((int32_t)M32(p + 9) != W || (int32_t)M32(p + 0xd) != H) { W32(p + 9, (uint32_t)W); W32(p + 0xd, (uint32_t)H); }
+    }
+    if (x != tx || y != ty) {
+        move(tut, tx - x, ty - y, 0, 0);
+        if (debug_on()) rt_log("ui: tutorial circle %d (box %d %d %d %d) moved by %d,%d\n", tut_frame, bx, by, bw, bh, dx, dy);
+    }
+}
+
 /* view setup of the island (0x52382a, called from water.c) */
 void ui_world_frame(rt_cpu *cpu) {
     world_frames++;
@@ -597,8 +649,22 @@ void ui_world_frame(rt_cpu *cpu) {
 /* 0x502660: picture control draw (thiscall, ECX = control). While something is selected the
  * engine sets the island view up only every ninth frame or so, but the HUD's panel picture is
  * drawn every frame it is on screen, so it also counts as "in game". */
-void hook_502660(rt_cpu *cpu) {
-    if (pic && cpu->ECX == pic && M32(pic) == pic_vt) { idle_frames = 0; if (g_active) shift_windows(1); redraw_moved(cpu); }
+void f_502660(rt_cpu *cpu) {
+    uint32_t c = cpu->ECX;
+    int is_pic = pic && c == pic && M32(pic) == pic_vt;
+    if (is_pic) { idle_frames = 0; if (g_active) shift_windows(1); redraw_moved(cpu); }
+    if (tut && c == tut) pin_tutorial();
+    lf_502660(cpu);
+    /* the tutorial's circle again over the panel: while the UI is smaller the island is drawn
+     * under the panel, so the panel is drawn every frame, after (over) the tutorial's window */
+    if (is_pic && g_active && tut && M32(tut) == tut_vt && M16(tut + 4) == 21000) {
+        rt_cpu save = *cpu;
+        pin_tutorial();
+        cpu->ECX = tut;
+        cpu->ESP -= 0x40; cpu->ESP -= 4; W32(cpu->ESP, 0x502660u);
+        lf_502660(cpu);
+        *cpu = save;
+    }
 }
 /* the frame pacer is about to wait: leave the scaled layout after a few frames without the island */
 void ui_frame_boundary(void) {

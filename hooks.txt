@@ -11,7 +11,6 @@
 4e87c0   # .WIN window load (uiscale.c)
 4e8710   # window add child (uiscale.c)
 5150be   # mode change: UI conversion factors stored, apply the UI size (uiscale.c)
-502660   # picture control draw: the HUD panel picture counts as in game (uiscale.c)
 4e86af   # window drag: mouse clamp covers the larger virtual space (uiscale.c)
 52bab0   # control hit test: the island view gives way to the panel picture (uiscale.c)
 4f4aa0   # island view layout: always the full view (the Border option is removed) (uiscale.c)
