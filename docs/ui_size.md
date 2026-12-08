@@ -119,8 +119,21 @@ the circle for the full-size 3200x2400 layout) on a full-screen picture, id 2100
 0x49f860 / 0x49c3a0 add over the game (frame in [0x59cd70] / [0x59bf68]). `pin_tutorial` moves
 that picture with whatever lies under the circle's centre: the smallest moved control there,
 else the panel's left or right piece, else a spot on the island, which keeps its full-size
-place on screen. While the UI is smaller the panel is drawn every frame, over the tutorial's
-window, so the picture draw (override `502660`) draws the circle again after the panel.
+place on screen. Two frames are handled apart: frame 28, the arrow at the farm and at the
+church, is moved by the game itself to follow that building (0x49f950, message 0x73, sent only
+when the place changes), so it is left where the game puts it; frame 21, the almanac's Exit
+tag, moves with the almanac (a placed window, half the extra space). While the UI is smaller
+the panel is drawn every frame, over the tutorial's window, so the picture draw (override
+`502660`) draws the circle again after the panel.
+
+A building's info panel is rebuilt when a letter over it closes (the fee for a foreign worker);
+its controls are then added while the letter is still the window loaded last, so a control
+added to an info panel is placed by that panel's own record, not by the last load.
+
+The short message over the island ("Speed: Paused", 0x4e7550, drawn by 0x4e6ab0 in the layout
+box 312,669 2576x406) moves by half the extra space with the centred windows: hooks `4e762c`
+(the area marked for redrawing, in pixels), `4e6cd3` / `4e6d4b` (the redraw-area test) and
+`4e6d18` (the draw).
 
 `TROPICO_UI_DEBUG=1` logs window loads and every control added. The harness command `uistep N`
 does what the hotkeys do.

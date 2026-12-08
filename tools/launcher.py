@@ -330,6 +330,7 @@ def gui():
                 new = updater.unpack(zp, os.path.join(upd, 'new'))
                 os.remove(zp)
                 put('starting the installer; the launcher restarts\n')
+                updater.save_notes(ROOT, rel)   # shown by the new launcher (show_notes)
                 updater.start_apply(ROOT, new)
                 root.after(0, root.destroy)
             except Exception as e:
@@ -339,6 +340,70 @@ def gui():
                     phase.set('The update failed: ' + err[:120]); put(f'update failed: {err}\n')
                 root.after(0, fail)
         threading.Thread(target=run, daemon=True).start()
+    def show_notes(info):
+        """the window the launcher opens once after an update: what changed in this version"""
+        if busy[0]: root.after(2000, lambda: show_notes(info)); return
+        import updater
+        dlg = tk.Toplevel(root); dlg.title("What's new"); dlg.configure(bg=BG); dlg.transient(root)
+        if os.path.exists(ico): dlg.iconbitmap(ico)
+        fr = ttk.Frame(dlg, padding=int(24 * sc)); fr.pack(fill='both', expand=True)
+        ttk.Label(fr, text=f'Updated to version {VERSION}', style='Title.TLabel').pack(anchor='w')
+        body = updater.whats_new(info.get('notes') or '')
+        if not body:
+            ttk.Label(fr, text='The update is installed. The notes for this version are on its release page.',
+                      style='Sub.TLabel').pack(anchor='w', pady=(int(10 * sc), int(18 * sc)))
+        else:
+            box = ttk.Frame(fr, style='Card.TFrame', padding=int(14 * sc))
+            box.pack(fill='both', expand=True, pady=(int(14 * sc), int(18 * sc)))
+            txt = tk.Text(box, wrap='word', bg=CARD, fg=TEXT, relief='flat', borderwidth=0, highlightthickness=0,
+                          font=F(10), width=64, height=14, padx=0, pady=0, cursor='arrow',
+                          spacing1=int(2 * sc), spacing3=int(2 * sc))
+            bar = ttk.Scrollbar(box, orient='vertical', command=txt.yview)
+            txt.configure(yscrollcommand=bar.set)
+            txt.pack(side='left', fill='both', expand=True)
+            txt.tag_configure('h', font=F(13, 'bold'), spacing1=int(4 * sc), spacing3=int(6 * sc))
+            txt.tag_configure('b', font=F(10, 'bold'))
+            txt.tag_configure('li', lmargin1=int(6 * sc), lmargin2=int(22 * sc))
+            # a little Markdown: headings, **bold**, - bullets, `code`
+            import re
+            for line in body.split('\n'):
+                line = line.rstrip()
+                if not line and txt.compare('end-1c', '==', '1.0'): continue   # nothing yet: no blank lines first
+                if line.startswith('#'):
+                    h = line.lstrip('#').strip()
+                    if h.lower().startswith("what's new"): continue   # the window's title says it
+                    txt.insert('end', h + '\n', 'h'); continue
+                tags = ()
+                if re.match(r'\s*[-*] ', line):
+                    line = '\u2022  ' + re.sub(r'^\s*[-*] ', '', line); tags = ('li',)
+                for k, part in enumerate(re.split(r'\*\*(.+?)\*\*', line.replace('`', ''))):
+                    txt.insert('end', part, tags + (('b',) if k % 2 else ()))
+                txt.insert('end', '\n', tags)
+            while txt.get('end-2c') == '\n' and txt.get('end-3c') == '\n': txt.delete('end-2c')
+            txt.configure(state='disabled')
+            txt.update_idletasks()
+            n = (txt.count('1.0', 'end-1c', 'displaylines') or (14,))[0] + 1
+            txt.configure(height=max(3, min(n, 18)))   # as tall as the notes, up to a point
+            txt.update_idletasks()
+            if txt.yview() != (0.0, 1.0): bar.pack(side='right', fill='y', before=txt)   # only when they do not fit
+        brow = ttk.Frame(fr); brow.pack(fill='x')
+        ttk.Button(brow, text='OK', style='Accent.TButton', command=dlg.destroy).pack(side='right')
+        def page():
+            import webbrowser; webbrowser.open(info.get('page') or updater.PAGE)
+        ttk.Button(brow, text='Full release notes', style='Link.TButton', command=page).pack(side='left')
+        dlg.update_idletasks()
+        dlg.geometry(f'+{root.winfo_rootx() + (root.winfo_width() - dlg.winfo_width()) // 2}'
+                     f'+{root.winfo_rooty() + (root.winfo_height() - dlg.winfo_height()) // 3}')
+        dlg.grab_set(); dlg.focus_set()
+    def notes_after_update(info):
+        if not info.get('notes'):   # installed from a launcher that kept none: ask GitHub
+            try:
+                import updater
+                got = updater.release_notes(VERSION)
+                if got: info = dict(info, notes=got[0], page=got[1])
+            except Exception:
+                pass
+        root.after(0, lambda: show_notes(info))
     def check_updates():
         try:
             import updater
@@ -357,6 +422,8 @@ def gui():
                                              'Tropico Recomp', 0x40)
             return
         updater.cleanup(ROOT)
+        info = updater.take_notes(ROOT, VERSION)   # just updated: say what is new
+        if info: threading.Thread(target=notes_after_update, args=(info,), daemon=True).start()
         threading.Thread(target=check_updates, daemon=True).start()
     root.mainloop()
 

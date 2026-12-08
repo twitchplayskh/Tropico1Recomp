@@ -9,6 +9,12 @@ waits for the launcher to exit, copies the new files over the install (apply), r
 the old release had and the new one has not (manifest.txt), and starts "Tropico Recomp.exe"
 again. The next launcher removes the update folder.
 
+What's new: when the update is chosen, the launcher keeps the release notes it got from GitHub in
+<install>\\update-notes.json (save_notes). The apply process, once the update is in, makes sure
+that file names the version just installed (note_installed: an older launcher saves no notes),
+and the launcher of that version shows the notes once (take_notes; release_notes fetches them
+by tag when none were kept) and removes the file.
+
 While it runs, the apply process keeps its pid in <install>\\update.lock and works from
 <install>\\update-applying, moved out of update\\ first thing (a launcher started meanwhile
 clears update\\). It checks the update against its manifest.txt before touching anything, and
@@ -26,7 +32,8 @@ API = os.environ.get('TROPICO_UPDATE_API') or f'https://api.github.com/repos/{RE
 PAGE = f'https://github.com/{REPO}/releases'
 AGENT = 'Tropico-Recomp-Launcher'
 APPLYING, LOCK = 'update-applying', 'update.lock'
-KEEP = ('game', 'build', 'update', 'launcher.json', APPLYING, LOCK, 'update.log')   # top-level names an update never touches
+NOTES = 'update-notes.json'
+KEEP = ('game', 'build', 'update', 'launcher.json', APPLYING, LOCK, 'update.log', NOTES)   # top-level names an update never touches
 MANIFEST = 'manifest.txt'
 
 def parse_version(v):
@@ -50,6 +57,75 @@ def latest_release(timeout=10):
     return {'version': (rel.get('tag_name') or '').lstrip('vV'), 'url': asset['browser_download_url'],
             'size': asset.get('size', 0), 'name': asset['name'], 'notes': rel.get('body') or '',
             'page': rel.get('html_url') or PAGE}
+
+def release_notes(version, timeout=10):
+    """(notes, page) of the release tagged with version (with or without a 'v'), or None"""
+    for tag in (version, 'v' + version):
+        url = f'https://api.github.com/repos/{REPO}/releases/tags/{tag}'
+        req = urllib.request.Request(url, headers={'User-Agent': AGENT, 'Accept': 'application/vnd.github+json'})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r: rel = json.load(r)
+        except Exception:
+            continue
+        return rel.get('body') or '', rel.get('html_url') or PAGE
+    return None
+
+def whats_new(body):
+    """the part of release notes that says what changed: up to the second heading (the notes go
+    on with how to update and install)"""
+    out, heads = [], 0
+    for line in (body or '').replace('\r\n', '\n').split('\n'):
+        if line.startswith('#'):
+            heads += 1
+            if heads > 1: break
+        out.append(line)
+    return '\n'.join(out).strip()
+
+# ---------------------------------------------------------------- what's new after an update
+def save_notes(install, rel):
+    """keeps the notes of the release about to be installed, for its launcher to show"""
+    try:
+        with open(os.path.join(install, NOTES), 'w', encoding='utf-8') as f:
+            json.dump({'version': rel['version'], 'notes': rel.get('notes') or '', 'page': rel.get('page') or PAGE}, f)
+    except OSError:
+        pass
+
+def installed_version(install):
+    """the VERSION of the launcher in install, or None"""
+    try:
+        with open(os.path.join(install, 'tools', 'launcher.py'), encoding='utf-8') as f:
+            m = re.search(r"^VERSION = '([^']+)'", f.read(), re.M)
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+def note_installed(install):
+    """after an update went in: the notes file names the version now installed"""
+    v = installed_version(install)
+    if not v: return
+    p = os.path.join(install, NOTES)
+    try:
+        with open(p, encoding='utf-8') as f: old = json.load(f)
+    except (OSError, ValueError):
+        old = {}
+    if isinstance(old, dict) and old.get('version') == v: return
+    try:
+        with open(p, 'w', encoding='utf-8') as f: json.dump({'version': v, 'notes': '', 'page': PAGE}, f)
+    except OSError:
+        pass
+
+def take_notes(install, version):
+    """{'version', 'notes', 'page'} when version was just installed by an update (once: the file
+    is removed), else None; a file for another version (an update that failed) goes too"""
+    if applying(install): return None
+    p = os.path.join(install, NOTES)
+    try:
+        with open(p, encoding='utf-8') as f: d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    try: os.remove(p)
+    except OSError: pass
+    return d if isinstance(d, dict) and d.get('version') == version else None
 
 def download(url, dst, progress=None):
     """downloads url to dst; progress(done, total) is called as it goes"""
@@ -199,6 +275,7 @@ def main():
     if a.pid: wait_pid(a.pid)
     try:
         apply(src, a.dst, log); log('update applied\n')
+        note_installed(a.dst)
     except Exception as e:
         log(f'update FAILED: {e!r}\n')
         import ctypes

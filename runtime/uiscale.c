@@ -254,6 +254,7 @@ static void apply_all(int on) {
 }
 
 static int settings_hidden(uint32_t c);
+static void add_child(uint32_t c, int x, int y, int w, int h);
 /* 0x4e8710 add child (thiscall): ECX = parent, [ESP+4] = child */
 void hook_4e8710(rt_cpu *cpu) {
     uint32_t c = M32(cpu->ESP + 4);
@@ -267,7 +268,21 @@ void hook_4e8710(rt_cpu *cpu) {
         tut_frame = (int)M32(ret == 0x49f92a ? 0x59cd70 : 0x59bf68);
         return;
     }
-    if (cpu->ECX != cur_win) return;
+    /* a control added to an info panel that is not the window loaded last (a building's panel
+     * rebuilt when a letter over it closes) is placed as the panel's own controls are */
+    if (cpu->ECX != cur_win) {
+        int i = 0;
+        while (i < nwins && wins[i].w != cpu->ECX) i++;
+        if (i == nwins || wins[i].from <= 0x4829d0 || wins[i].from >= 0x482f79) return;   /* info panels only */
+        uint32_t w0 = cur_win, f0 = cur_from;
+        cur_win = cpu->ECX; cur_from = wins[i].from;
+        add_child(c, x, y, w, h);
+        cur_win = w0; cur_from = f0;
+        return;
+    }
+    add_child(c, x, y, w, h);
+}
+static void add_child(uint32_t c, int x, int y, int w, int h) {
     if (settings_hidden(c)) return;
     if (is_placed(cur_win)) return;   /* placed windows move as a whole */
     /* a control already outside the 3200x2400 layout was placed from controls that have moved
@@ -480,6 +495,33 @@ void hook_4e86af(rt_cpu *cpu) {
     cpu->EAX = (uint32_t)(y < 0 ? 0 : y >= H ? H - 1 : y);
 }
 
+/* The short message over the island ("Speed: Paused", 0x4e7550) is laid out for the full-size
+ * screen: drawn by 0x4e6ab0 in the layout box 312,669 2576x406 (0x4027f7, x and y at [ESP+8],
+ * [ESP+0xc]), for each redraw area that box meets (0x4e7150: ECX x0, EDX y0, [ESP] x1, [ESP+4]
+ * y1), after 0x4e7550 marked that box (in screen pixels, 0x4e6e40) for redrawing. With the UI
+ * smaller the box would keep to the top left of the larger virtual screen, so all three move
+ * by half the extra space, as the centred windows do. */
+static void msg_shift(int32_t *dx, int32_t *dy) { *dx = g_active ? g_ex / 2 : 0; *dy = g_active ? g_ey / 2 : 0; }
+void hook_4e762c(rt_cpu *cpu) {   /* mark: pixels */
+    if (!g_active) return;
+    uint32_t a = M32(0x5a0ffc), b = M32(0x5a1004);
+    float kx, ky; memcpy(&kx, &a, 4); memcpy(&ky, &b, 4);
+    int32_t dx = (int32_t)lround(g_ex / 2.0 * kx), dy = (int32_t)lround(g_ey / 2.0 * ky);
+    cpu->ECX += (uint32_t)dx; cpu->EDX += (uint32_t)dy;
+    W32(cpu->ESP, M32(cpu->ESP) + (uint32_t)dx); W32(cpu->ESP + 4, M32(cpu->ESP + 4) + (uint32_t)dy);
+}
+static void msg_area(rt_cpu *cpu) {   /* redraw-area test: layout */
+    int32_t dx, dy; msg_shift(&dx, &dy);
+    cpu->ECX += (uint32_t)dx; cpu->EDX += (uint32_t)dy;
+    W32(cpu->ESP, M32(cpu->ESP) + (uint32_t)dx); W32(cpu->ESP + 4, M32(cpu->ESP + 4) + (uint32_t)dy);
+}
+void hook_4e6cd3(rt_cpu *cpu) { msg_area(cpu); }
+void hook_4e6d4b(rt_cpu *cpu) { msg_area(cpu); }
+void hook_4e6d18(rt_cpu *cpu) {   /* draw: layout */
+    int32_t dx, dy; msg_shift(&dx, &dy);
+    W32(cpu->ESP + 8, M32(cpu->ESP + 8) + (uint32_t)dx); W32(cpu->ESP + 0xc, M32(cpu->ESP + 0xc) + (uint32_t)dy);
+}
+
 /* ------------------------------------------------------------------ in game or not */
 static uint32_t world_frames, idle_frames;
 /* the panel picture keeps to the bottom (its right piece is drawn further right, see
@@ -596,9 +638,10 @@ static int settings_hidden(uint32_t c) {
 /* The tutorial's red circle: a full-screen picture (id 21000, 0x49f860 / 0x49c3a0) whose
  * image is one frame of tutref.imm, a circle placed for the full-size layout (res_tutref_box).
  * The picture goes where the thing under the circle's centre went: a moved control (the
- * smallest one there), the panel's left or right piece, or a spot on the island (a farm, a
- * church), which keeps the place on the screen it has at full size: the island is drawn at
- * its own pixel size from the top left, whatever the UI size. */
+ * smallest one there), the panel's left or right piece, or a spot on the island, which keeps
+ * the place on the screen it has at full size: the island is drawn at its own pixel size from
+ * the top left, whatever the UI size. The arrow at a farm or a church follows the building
+ * (pin_tutorial). */
 int res_tutref_box(int n, int *x, int *y, int *w, int *h);   /* res.c */
 static void tut_shift(int cx, int cy, int *dx, int *dy) {
     *dx = *dy = 0;
@@ -619,11 +662,18 @@ static void tut_shift(int cx, int cy, int *dx, int *dy) {
     *dx = (int)lround(cx / g_u - cx);
     *dy = (int)lround(cy / g_u - cy);
 }
+/* Frame 28 (0x1c) is the arrow at the farm and at the church: 0x49f950 moves the picture
+ * itself to follow that building (its screen position times [0x5a0ff8], less 460, 760) and
+ * sends the move only when that changes, so it must be left where the game put it. Frame 21
+ * marks the almanac's Exit tag: it moves with the almanac, a placed window (shift_windows). */
 static void pin_tutorial(void) {
     if (M32(tut) != tut_vt || M16(tut + 4) != 21000) { tut = 0; return; }
-    int bx, by, bw, bh, dx = 0, dy = 0;
-    if (res_tutref_box(tut_frame, &bx, &by, &bw, &bh)) tut_shift(tut_x0 + bx + bw / 2, tut_y0 + by + bh / 2, &dx, &dy);
-    int x = (int16_t)M16(tut + 0xb), y = (int16_t)M16(tut + 0xd), tx = tut_x0 + dx, ty = tut_y0 + dy;
+    int follows = tut_frame == 0x1c && tut_frame == (int)M32(0x59cd70);
+    int bx = 0, by = 0, bw = 0, bh = 0, dx = 0, dy = 0;
+    if (follows) {}
+    else if (tut_frame == 21 && tut_frame == (int)M32(0x59cd70)) { dx = g_active ? g_ex / 2 : 0; dy = g_active ? g_ey / 2 : 0; }
+    else if (res_tutref_box(tut_frame, &bx, &by, &bw, &bh)) tut_shift(tut_x0 + bx + bw / 2, tut_y0 + by + bh / 2, &dx, &dy);
+    int x = (int16_t)M16(tut + 0xb), y = (int16_t)M16(tut + 0xd), tx = follows ? x : tut_x0 + dx, ty = follows ? y : tut_y0 + dy;
     /* the window it lies in redraws only inside its rectangle at +0x1.. (x, y, w, h): that
      * covers the larger virtual screen too, or a circle moved below 2400 would not show */
     uint32_t p = tut_parent;
