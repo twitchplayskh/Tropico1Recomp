@@ -177,6 +177,7 @@ void hle_SetWindowLongA(void) {
 
 /* ---------------- input & timing: routed through the scripted test harness */
 int ui_hotkey(uint32_t msg, uint32_t vk, int ctrl);   /* uiscale.c */
+void adv_tick(int force);                             /* advanced.c */
 
 /* Full screen is a window covering its monitor (no real mode change), so with more than one
  * monitor the pointer could leave it onto the next screen and edge scrolling stopped there.
@@ -216,6 +217,7 @@ void hle_PeekMessageA(void) {
     int r = harness_peek_message((void *)(uintptr_t)msg, hwnd, fmin, fmax, rem, &handled);
     if (!handled) {
         cursor_clip_tick();
+        adv_tick(0);            /* advanced.c: mute in background */
         MSG *m = (MSG *)(uintptr_t)msg;
         r = PeekMessageA(m, (HWND)(uintptr_t)hwnd, fmin, fmax, rem);
         /* real mouse input while the image is scaled: client coords -> game coords */

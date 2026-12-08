@@ -53,6 +53,43 @@ static int clock_frames;
 static volatile uint32_t g_frames;
 static uint32_t every_n, every_next; static char every_name[64];
 static uint32_t now(void) { return clock_frames ? g_frames : vtime - 100000; }
+
+/* ---- debugging: a data breakpoint (debug registers) on a double, set by another thread
+ * while the main thread is suspended; every write is logged by a vectored handler */
+static volatile uint32_t watch_addr; static volatile LONG watch_hits;
+static LONG CALLBACK watch_handler(EXCEPTION_POINTERS *x) {
+    if (x->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP || !watch_addr || !(x->ContextRecord->Dr6 & 1)) return EXCEPTION_CONTINUE_SEARCH;
+    x->ContextRecord->Dr6 = 0;
+    if (InterlockedIncrement(&watch_hits) <= 400)
+        rt_log("harness: watch %08x = %.3f code refs %08lx %08lx\n", (unsigned)watch_addr, *(const double *)(uintptr_t)(watch_addr - 4),
+               (unsigned long)x->ContextRecord->Eip, (unsigned long)*(const DWORD *)(uintptr_t)x->ContextRecord->Esp);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static DWORD WINAPI watch_setter(void *th) {
+    HANDLE t = th;
+    SuspendThread(t);
+    CONTEXT c; memset(&c, 0, sizeof c); c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+    GetThreadContext(t, &c);
+    c.Dr0 = watch_addr; c.Dr7 = (c.Dr7 & ~0xf0003u) | 1u | (1u << 16) | (3u << 18);   /* L0, write, 4 bytes */
+    SetThreadContext(t, &c);
+    ResumeThread(t);
+    return 0;
+}
+static void harness_watch_double(int32_t v) {
+    double dv = v; MEMORY_BASIC_INFORMATION mb; uint32_t found = 0;
+    for (uintptr_t a = 0x10000; !found && a < 0x7fff0000 && VirtualQuery((void *)a, &mb, sizeof mb); a = (uintptr_t)mb.BaseAddress + mb.RegionSize) {
+        if (mb.State != MEM_COMMIT || !(mb.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE)) || (mb.Protect & PAGE_GUARD)) continue;
+        for (const uint8_t *p = mb.BaseAddress; p + 8 <= (const uint8_t *)mb.BaseAddress + mb.RegionSize; p += 4)
+            if (*(const double *)p > dv && *(const double *)p < dv + 1) { found = (uint32_t)(uintptr_t)p; break; }   /* V.fraction: not a stack temporary */
+    }
+    if (!found) { rt_log("harness: watchdouble %d: not found\n", v); return; }
+    watch_addr = found + 4;   /* the high dword: changes on every real write of the value */
+    static int added; if (!added++) AddVectoredExceptionHandler(1, watch_handler);
+    HANDLE me; DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &me, THREAD_ALL_ACCESS, FALSE, 0);
+    HANDLE t = CreateThread(NULL, 0, watch_setter, me, 0, NULL);
+    WaitForSingleObject(t, INFINITE); CloseHandle(t); CloseHandle(me);
+    rt_log("harness: watchdouble %d at %08x\n", v, found);
+}
 static char shot_dir[MAX_PATH];
 
 static void push_msg(UINT m, WPARAM w, LPARAM l) {
@@ -222,6 +259,69 @@ static void pump_events(void) {
             uint32_t v = (uint32_t)e->a; int n = 0;
             for (uint32_t a = 0x582000; a < 0x582000 + 0x9cdc0 && n < 64; a += 4)
                 if (*(uint32_t *)(uintptr_t)a == v) { rt_log("harness: memfind %u at %08x\n", v, a); n++; }
+        }
+        else if (!strcmp(e->cmd, "setmoney")) {  /* setmoney V: set the treasury (the double at player +0x122) for testing */
+            uint32_t pl = *(uint32_t *)(uintptr_t)0x5f21b4;
+            if (pl) { double v = e->a; memcpy((void *)(uintptr_t)(pl + 0x122), &v, 8); rt_log("harness: treasury set to %d\n", e->a); }
+        }
+        else if (!strcmp(e->cmd, "piletest")) {  /* piletest G N: N times put 1.5 of good G into the input store of the first factory (or other building that keeps goods) and take it out again (0x416d20; the goods piles fix) */
+            void f_416d20(rt_cpu *cpu); void f_4f3bd0(rt_cpu *cpu);
+            uint32_t b = 0, g = (uint32_t)e->a; int n = e->b > 0 ? e->b : 1;
+            hle_lock();   /* events run with the guest lock dropped; game code needs it (its HLE calls leave and retake it) */
+            /* the buildings: list [[0x5f21b0]+0xa4], positions 1..[+0x1c], element i by 0x4f3bd0;
+             * the type at +0x39; types with flag +0x81 & 1 take goods elsewhere (0x416e60) */
+            uint32_t mgr = M32(0x5f21b0), list = mgr ? M32(mgr + 0xa4) : 0;
+            for (uint32_t i = 1, cnt = list ? M32(list + 0x1c) : 0; i <= cnt && i < 4096; i++) {
+                rt_cpu save = g_cpu;
+                g_cpu.ESP -= 0x40;
+                g_cpu.ESP -= 4; W32(g_cpu.ESP, i);
+                g_cpu.ESP -= 4; W32(g_cpu.ESP, 0);
+                g_cpu.ECX = list;
+                f_4f3bd0(&g_cpu);
+                uint32_t p = g_cpu.EAX;
+                g_cpu = save;
+                if (!p) continue;
+                uint16_t t = *(uint16_t *)(uintptr_t)(p + 0x39);
+                uint32_t rec = M32(M32(mgr + 0x108) + 4u * t);
+                if (!rec || (*(uint8_t *)(uintptr_t)(rec + 0x81) & 1)) continue;
+                int factory = t == 6 || t == 7 || t == 9 || t == 0xa || t == 0xd || t == 0xe || t == 0x7e;
+                if (!b || factory) b = p;
+                if (factory) break;
+            }
+            if (!b) rt_log("harness: piletest: no suitable building\n");
+            for (int i = 0; b && i < n; i++)
+                for (int k = 0; k < 2; k++) {
+                    int32_t amt = k ? -150 : 150;
+                    rt_cpu save = g_cpu;
+                    g_cpu.ESP -= 0x40;
+                    g_cpu.ESP -= 4; W32(g_cpu.ESP, (uint32_t)amt);
+                    g_cpu.ESP -= 4; W32(g_cpu.ESP, g);
+                    g_cpu.ESP -= 4; W32(g_cpu.ESP, 0);
+                    g_cpu.ECX = b;
+                    f_416d20(&g_cpu);
+                    uint32_t r = g_cpu.EAX;
+                    g_cpu = save;
+                    float now = *(const float *)(uintptr_t)(b + (g < 0x1b ? 0xc6 : 0x151) + 4 * g);
+                    rt_log("harness: piletest building %08x type %u good %u %+d -> store %.2f, piles %s %u\n", b,
+                           (unsigned)*(uint16_t *)(uintptr_t)(b + 0x39), g, amt, now, k ? "removed" : "added", r / 100);
+                }
+            hle_unlock();
+        }
+        else if (!strcmp(e->cmd, "heapfind")) {  /* heapfind V: dwords, floats and doubles equal to V in all writable guest memory (debugging) */
+            int32_t v = (int32_t)e->a; float fv = (float)v; double dv = (double)v; int n = 0;
+            MEMORY_BASIC_INFORMATION mb;
+            for (uintptr_t a = 0x10000; a < 0x7fff0000 && n < 200 && VirtualQuery((void *)a, &mb, sizeof mb); a = (uintptr_t)mb.BaseAddress + mb.RegionSize) {
+                if (mb.State != MEM_COMMIT || !(mb.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE)) || (mb.Protect & PAGE_GUARD)) continue;
+                const uint8_t *p = mb.BaseAddress, *end = p + mb.RegionSize;
+                for (; p + 8 <= end && n < 200; p += 4) {
+                    if (*(const int32_t *)p == v) { rt_log("harness: heapfind %d int at %08x\n", v, (uint32_t)(uintptr_t)p); n++; }
+                    else if (*(const float *)p >= fv && *(const float *)p < fv + 1) { rt_log("harness: heapfind %d float %.4f at %08x\n", v, *(const float *)p, (uint32_t)(uintptr_t)p); n++; }
+                    else if (*(const double *)p >= dv && *(const double *)p < dv + 1) { rt_log("harness: heapfind %d double %.4f at %08x\n", v, *(const double *)p, (uint32_t)(uintptr_t)p); n++; }
+                }
+            }
+        }
+        else if (!strcmp(e->cmd, "watchdouble")) {   /* watchdouble V: data breakpoint on the first double equal to V; each write is logged with the host code address (debugging) */
+            harness_watch_double((int32_t)e->a);
         }
         else if (!strcmp(e->cmd, "memdump")) {   /* memdump A: 16 dwords from guest address A (debugging) */
             const int32_t *p = (const int32_t *)(uintptr_t)(uint32_t)e->a;

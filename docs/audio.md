@@ -31,7 +31,10 @@ videos are kept in `<overlay>\data2\recomp_audio.txt` (`effects N`, `dialogue N`
   `AIL_quick_set_volume` / `AIL_quick_play` scale effects, and `BinkOpen` sets
   `BinkSetVolume` from Cutscenes. Live handles are updated at once when a slider moves.
 
+The **Advanced** tab (tab 5) is added the same way, from a cloned checkbox: see
+`advanced.md`.
+
 ## Switches
 
-- `TROPICO_NO_AUDIO_TAB=1`: the original book, without the tab (the saved volumes still apply).
+- `TROPICO_NO_AUDIO_TAB=1`: the original book, without the Audio and Advanced tabs (the saved volumes and options still apply).
 - `TROPICO_AUDIO_LOG=1`: log the volumes set on streams, effects and videos.

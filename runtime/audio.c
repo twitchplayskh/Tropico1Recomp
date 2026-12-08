@@ -30,6 +30,8 @@
 #include "runtime.h"
 #include "hle.h"
 #include "lifted.h"
+#include "advanced.h"
+#include "vk.h"
 
 void lf_550b61(rt_cpu *cpu);
 void lf_4f1f40(rt_cpu *cpu);
@@ -38,6 +40,8 @@ void f_5140b0(rt_cpu *cpu);
 
 enum { FX, MUSIC, VOICE, CUT, NROW };
 enum { PAGE = 0x1e37, ID_LABEL = 0x1f01, ID_SLIDER = 0x1f11, ID_VALUE = 0x1f21, TXT = 0x7f00 };
+/* the Advanced tab (advanced.c): the page of tab 5, its checkboxes, their label and help texts */
+enum { ADV_PAGE = 0x1e38, ID_ADV = 0x1f31, TXT_ADV = TXT + 0x01, TXT_ADV_LABEL = TXT + 0x40, TXT_ADV_HELP = TXT + 0x60 };
 static const int row_y[NROW] = { 270, 390, 510, 630 };
 static int vol[NROW] = { 100, -1, 100, 100 };   /* percent; music is the game's own setting */
 
@@ -67,7 +71,7 @@ static void save_vols(void) {
 
 /* ------------------------------------------------------------------ texts (0x4f1f40) */
 static const char *const texts[] = {
-    [0x00] = "Audio",
+    [0x00] = "Audio", "Advanced",
     [0x10] = "Sound Effects", "Music", "Dialogue", "Cutscenes",
     [0x20] = "Sets the volume of sound effects: buildings, people, nature and the interface.",
              "Sets the volume of the background music.",
@@ -77,7 +81,14 @@ static const char *const texts[] = {
 /* 0x4f1f40, text by id (ECX); ids TXT.. are ours */
 void f_4f1f40(rt_cpu *cpu) {
     uint32_t id = cpu->ECX - TXT;
-    if (id < sizeof texts / sizeof texts[0] && texts[id]) { cpu->EAX = (uint32_t)(uintptr_t)texts[id]; cpu->ESP += 4; return; }
+    const char *t = id < sizeof texts / sizeof texts[0] ? texts[id] : NULL;
+    if (cpu->ECX >= TXT_ADV_LABEL && cpu->ECX < TXT_ADV_LABEL + ADV_COUNT) t = adv_label((int)(cpu->ECX - TXT_ADV_LABEL));
+    if (cpu->ECX >= TXT_ADV_HELP && cpu->ECX < TXT_ADV_HELP + ADV_COUNT) t = adv_help((int)(cpu->ECX - TXT_ADV_HELP));
+    /* Full Screen's help (text 2855): with the Vulkan renderer, full screen is a borderless window */
+    if (cpu->ECX == 0x0b27 && g_vk)
+        t = "Toggles whether the game fills the screen or plays in a window. Full screen is a borderless "
+            "window over the whole monitor: the display mode is never changed and Alt+Tab is instant.";
+    if (t) { cpu->EAX = (uint32_t)(uintptr_t)t; cpu->ESP += 4; return; }
     lf_4f1f40(cpu);
 }
 
@@ -137,31 +148,39 @@ static int find_rec(uint16_t id, size_t *a, size_t *len, size_t *body) {
     }
     return 0;
 }
-/* a copy of the record of control `from`: new id, the Audio page, row y; the text id `txt`
- * (the label's text or the slider's tooltip), if any, replaced by `ntxt` */
-static int clone(uint16_t from, uint16_t id, int y, uint16_t txt, uint16_t ntxt) {
+/* a copy of the record of control `from`: new id, page, row y; the text ids `txt` and `txt2`
+ * (a label's text, a slider's tooltip, a checkbox's help), if given, replaced by `ntxt`, `ntxt2` */
+static int clone_on(uint16_t from, uint16_t id, uint16_t page, int y, uint16_t txt, uint16_t ntxt,
+                    uint16_t txt2, uint16_t ntxt2) {
     size_t a, len, b;
     if (!find_rec(from, &a, &len, &b)) { rt_log("audio: settings.win has no control %u\n", from); return 0; }
     uint8_t r[1024];
     if (len > sizeof r) return 0;
     memcpy(r, cap + a, len);
-    uint16_t page = PAGE, yy = (uint16_t)y;
+    uint16_t yy = (uint16_t)y;
     memcpy(r + b, &id, 2); memcpy(r + b + 5, &page, 2); memcpy(r + b + 9, &yy, 2);
     /* "Sound Effects" is longer than the Overview's labels: labels 120 wider (they are
      * right-aligned), sliders and values 120 to the right */
-    int16_t x, w; memcpy(&x, r + b + 7, 2); memcpy(&w, r + b + 11, 2);
-    if (id < ID_SLIDER) w += 120; else x += 120;
-    memcpy(r + b + 7, &x, 2); memcpy(r + b + 11, &w, 2);
-    if (txt) {
+    if (page == PAGE) {
+        int16_t x, w; memcpy(&x, r + b + 7, 2); memcpy(&w, r + b + 11, 2);
+        if (id < ID_SLIDER) w += 120; else x += 120;
+        memcpy(r + b + 7, &x, 2); memcpy(r + b + 11, &w, 2);
+    }
+    for (int k = 0; k < 2; k++) {
+        uint16_t t = k ? txt2 : txt, nt = k ? ntxt2 : ntxt;
+        if (!t) continue;
         int done = 0;
         for (size_t o = b + 16; o + 2 <= len; o++) {
             uint16_t v; memcpy(&v, r + o, 2);
-            if (v == txt) { memcpy(r + o, &ntxt, 2); done = 1; break; }
+            if (v == t) { memcpy(r + o, &nt, 2); done = 1; break; }
         }
-        if (!done) { rt_log("audio: control %u: text %u not found\n", from, txt); return 0; }
+        if (!done) { rt_log("audio: control %u: text %u not found\n", from, t); return 0; }
     }
     buf_add(&inj, &ninj, &injcap, r, len);
     return 1;
+}
+static int clone(uint16_t from, uint16_t id, int y, uint16_t txt, uint16_t ntxt) {
+    return clone_on(from, id, PAGE, y, txt, ntxt, 0, 0);
 }
 
 /* 0x4e88a5: the window loader has read the next record's marker ([ESP+0x18]); 0x7d4 ends the window */
@@ -171,6 +190,18 @@ void hook_4e88a5(rt_cpu *cpu) {
     if (stream_fd == -1) { stream_fd = last_fd; ncap = 0; buf_add(&cap, &ncap, &capcap, &marker, 4); }
     if (marker != 0x7d4) { if (nrec < 512) rec_at[nrec++] = ncap - 4; return; }
     capturing = 0;
+    if (getenv("TROPICO_WIN_DUMP"))
+        for (int i = 0; i < nrec; i++) {
+            size_t s = rec_at[i], e = i + 1 < nrec ? rec_at[i + 1] : ncap - 4;
+            size_t b = body_of(cap + s, e - s);
+            if (!b) { rt_log("win rec %d: ?\n", i); continue; }
+            uint16_t f[8]; memcpy(f, cap + s + b, 16);
+            uint32_t rt; memcpy(&rt, cap + s + 4, 4);
+            char hex[900] = ""; size_t hn = 0;
+            for (size_t o = b + 16; o < e - s && hn + 4 < sizeof hex; o += 2) hn += snprintf(hex + hn, sizeof hex - hn, "%04x ", cap[s + o] | (o + 1 < e - s ? cap[s + o + 1] << 8 : 0));
+            rt_log("win rec %d: rtype %x id %x type %x b %x page %x xywh %d %d %d %d | %s\n", i, rt, f[0], f[1], cap[s + b + 4], (cap[s + b + 5] | cap[s + b + 6] << 8),
+                   (int16_t)(cap[s+b+7]|cap[s+b+8]<<8), (int16_t)(cap[s+b+9]|cap[s+b+10]<<8), (int16_t)(cap[s+b+11]|cap[s+b+12]<<8), (int16_t)(cap[s+b+13]|cap[s+b+14]<<8), hex);
+        }
     if (getenv("TROPICO_NO_AUDIO_TAB")) return;
     load_vols();
     ninj = 0; injpos = 0;
@@ -180,6 +211,11 @@ void hook_4e88a5(rt_cpu *cpu) {
         ok &= clone(0x1e83, (uint16_t)(ID_SLIDER + r), row_y[r], 0x0b19, (uint16_t)(TXT + 0x20 + r)); /* its tooltip */
         ok &= clone(0x1e84, (uint16_t)(ID_VALUE + r), row_y[r], 0, 0);
     }
+    /* the Advanced tab: per option a copy of the Memory page's first checkbox (Smooth Unit
+     * Animation: label text 2886, help 2887) */
+    for (int i = 0; i < ADV_COUNT && ok; i++)
+        ok &= clone_on(0x1ee3, (uint16_t)(ID_ADV + i), ADV_PAGE, 270 + 100 * i, 0x0b46, (uint16_t)(TXT_ADV_LABEL + i),
+                       0x0b47, (uint16_t)(TXT_ADV_HELP + i));
     if (!ok) { rt_log("audio: no Audio tab (settings.win not as expected)\n"); return; }
     uint32_t end = 0x7d4;
     buf_add(&inj, &ninj, &injcap, &end, 4);
@@ -189,12 +225,14 @@ void hook_4e88a5(rt_cpu *cpu) {
     injpos = 4; injecting = 1;
     have_tab = 1;
     W32(0x59b8c4 + 3 * 4, TXT);     /* tab 4's label */
-    rt_log("audio: Audio tab added to the settings (%u bytes of controls)\n", (unsigned)(ninj - 4));
+    W32(0x59b8c4 + 4 * 4, TXT_ADV); /* tab 5's label */
+    rt_log("audio: Audio and Advanced tabs added to the settings (%u bytes of controls)\n", (unsigned)(ninj - 4));
 }
 
-/* 0x491937, tab layout (0x4917b0): tabs 4 and 5 (EDI = 3, 4) are hidden next; keep tab 4 */
+/* 0x491937, tab layout (0x4917b0): tabs 4 and 5 (EDI = 3, 4) are hidden next; keep both
+ * (Audio and Advanced) */
 void hook_491937(rt_cpu *cpu) {
-    if (have_tab && cpu->EDI == 3) cpu->EDI = 2;
+    if (have_tab && (cpu->EDI == 3 || cpu->EDI == 4)) cpu->EDI = 2;
 }
 
 /* ------------------------------------------------------------------ the sliders */
@@ -226,7 +264,16 @@ void hook_490a60(rt_cpu *cpu) {
     if (!have_tab || !M32(0x5f8014)) return;
     W32(0x5f801c, M32(0x5f801c) + 1);
     for (int r = 0; r < NROW; r++) show_row(cpu, r);
+    for (int i = 0; i < ADV_COUNT; i++) win_msg(cpu, 0x79, ID_ADV + i, (uint32_t)adv_on(i));   /* ticked or not */
     W32(0x5f801c, M32(0x5f801c) - 1);
+}
+/* 0x490254, the book's message handler (0x490140), message 0xca: control [ESI+4] changed to
+ * [ESI+8] (a checkbox: 1 ticked). Ids past the game's own (0x1e15..0x1ee6) go on to "done"
+ * unhandled; the Advanced checkboxes are taken here. */
+void hook_490254(rt_cpu *cpu) {
+    if (!have_tab) return;
+    int i = (int)M32(cpu->ESI + 4) - ID_ADV;
+    if (i >= 0 && i < ADV_COUNT) adv_set(i, M32(cpu->ESI + 8) != 0);
 }
 /* 0x491d14: the book has registered its handlers (0x401a2d -> 0x491280); ours too */
 void hook_491d14(rt_cpu *cpu) {

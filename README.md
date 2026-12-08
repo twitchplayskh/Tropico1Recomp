@@ -13,6 +13,13 @@ renderer is replaced by Vulkan. On top of that come:
   through the same list.
 - **An Audio tab** in the settings book with separate volumes for sound effects, music,
   dialogue and videos (not in the original game).
+- **An Advanced tab** after it with optional fixes, one checkbox each, all off at first so
+  the game plays as the original: mute the game while it is in the background, and fix the
+  Paradise Island bug that pays hotel rent and bordello, casino and nightclub visits into
+  the treasury twice, and stop piles of raw materials heaping up beside factories after
+  the goods are used up.
+- **Borderless full screen**: full screen is a window over the whole monitor (no display mode
+  change, instant Alt+Tab), and the game starts that way.
 - Hardware 3D at any resolution (Settings, Graphics; recommended at 4K), Alt+Tab and screenshot tools handled, the game's own
   PrintScreen screenshots working again.
 
@@ -63,14 +70,15 @@ once more (the button says **Build & Play** until it is), and your saves and set
 3. **Runtime** (`runtime/`): the guest CPU state, imports handled in C (`hle*.c`), a write
    overlay for the game folder (`vfs.c`), a DirectDraw 7 / Direct3D 7 implementation on Vulkan
    (`vk_ddraw.c`, `vk_gpu.c`), resolutions (`res.c`), interface size and widescreen layout
-   (`uiscale.c`), the settings Audio tab (`audio.c`), frame pacing and the rest.
+   (`uiscale.c`), the settings Audio and Advanced tabs (`audio.c`, `advanced.c`), frame pacing
+   and the rest.
 4. **Host EXE** (`tools/make_host.py`): a copy of your `Tropico.EXE` whose entry point loads
    `tropico_core.dll` (the compiled game) and starts it, so the game's data and resources sit
    at their original addresses. It is made on your machine and never distributed.
 
 More in `docs/`: `ui_size.md` (interface size, widescreen, resolutions, settings page),
 `release.md` (the user-side build and the release package), `vulkan_plan.md` (the renderer),
-`audio.md` (the Audio tab).
+`audio.md` (the Audio tab), `advanced.md` (the Advanced tab and borderless full screen).
 
 ## Building from source
 

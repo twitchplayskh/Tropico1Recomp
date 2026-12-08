@@ -16,3 +16,5 @@
 550b61   # C library _read: copies the settings book records as they load (audio.c)
 4f1f40   # text by id: the Audio tab texts (audio.c)
 502660   # picture control draw: the HUD panel picture counts as in game; the tutorial's circle over the panel (uiscale.c)
+48b580   # add money to the treasury: Paradise Island books tourism twice (advanced.c)
+416d20   # add to a building's input store: goods piles tested against good 0 (advanced.c)
