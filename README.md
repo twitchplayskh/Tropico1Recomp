@@ -115,8 +115,8 @@ and refuses the folder if any copied file holds a piece of the game's code or da
 samples of every section of `Tropico.EXE`).
 
 To publish an update: raise `VERSION` in `tools/launcher.py`, make the release zip with that
-version in its name (`Tropico1Recomp-1.3.0-win.zip`), and publish a GitHub release tagged with
-the version (`1.3.0`) with the zip attached. Launchers of older versions offer it on their
+version in its name (`Tropico1Recomp-1.4.0-win.zip`), and publish a GitHub release tagged with
+the version (`1.4.0`) with the zip attached. Launchers of older versions offer it on their
 next start.
 
 ## Third-party code

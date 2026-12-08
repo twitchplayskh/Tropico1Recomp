@@ -14,7 +14,7 @@ usage: launcher.py                     window
        launcher.py --game DIR [--build] [--play] [--rebuild]     no window"""
 import argparse, glob, hashlib, json, os, subprocess, sys, threading
 
-VERSION = '1.3.0'   # this release; the launcher offers any newer GitHub release (tools/updater.py)
+VERSION = '1.4.0'   # this release; the launcher offers any newer GitHub release (tools/updater.py)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECIPE = os.path.join(ROOT, 'tools', 'recipe', 'tropico.recipe')
