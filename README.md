@@ -20,6 +20,10 @@ renderer is replaced by Vulkan. On top of that come:
   the goods are used up.
 - **Borderless full screen**: full screen is a window over the whole monitor (no display mode
   change, instant Alt+Tab), and the game starts that way.
+- **Controller support (experimental)**: Xbox controllers, and DualSense / DualShock 4 without
+  extra software. The game's own interface with a focus outline and button prompts, a cursor
+  on the left stick and the camera on the right. Mouse and keyboard take over as soon as
+  they are used. See [docs/controller.md](docs/controller.md).
 - Hardware 3D at any resolution (Settings, Graphics; recommended at 4K), Alt+Tab and screenshot tools handled, the game's own
   PrintScreen screenshots working again.
 
@@ -115,8 +119,8 @@ and refuses the folder if any copied file holds a piece of the game's code or da
 samples of every section of `Tropico.EXE`).
 
 To publish an update: raise `VERSION` in `tools/launcher.py`, make the release zip with that
-version in its name (`Tropico1Recomp-1.4.0-win.zip`), and publish a GitHub release tagged with
-the version (`1.4.0`) with the zip attached. Launchers of older versions offer it on their
+version in its name (`Tropico1Recomp-1.5.0-win.zip`), and publish a GitHub release tagged with
+the version (`1.5.0`) with the zip attached. Launchers of older versions offer it on their
 next start.
 
 ## Third-party code

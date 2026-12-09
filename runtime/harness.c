@@ -136,6 +136,7 @@ void harness_init(int argc, char **argv) {
 }
 
 void harness_on_window(uint32_t hwnd) { if (!g_hwnd) g_hwnd = (HWND)(uintptr_t)hwnd; }
+uint32_t harness_window(void) { return (uint32_t)(uintptr_t)g_hwnd; }
 
 /* Vulkan: the game image itself, at the game's resolution */
 static int save_shot_vk(const char *name) {
@@ -194,6 +195,89 @@ static uint64_t hash_data(void) {
 extern void rt_prof_reset(void);
 extern void rt_prof_dump_to(const char *path);
 void harness_shutdown(void);
+
+/* memstat: committed memory by kind (image, mapped, private) and the largest allocations,
+ * each with its owner (the module for images, the file for mapped views) */
+typedef struct { uintptr_t base; size_t commit, ws; DWORD type; } memblk;
+static int memblk_cmp(const void *a, const void *b) {
+    size_t x = ((const memblk *)a)->commit, y = ((const memblk *)b)->commit;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+static void harness_memstat(int top) {
+    typedef BOOL (WINAPI *pmi_fn)(HANDLE, void *, DWORD);
+    struct { DWORD cb, faults; SIZE_T peak_ws, ws, qp1, qp2, qn1, qn2, page, peak_page, priv; } pmc = { sizeof pmc };
+    pmi_fn pmi = (pmi_fn)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo");
+    if (pmi && pmi(GetCurrentProcess(), &pmc, sizeof pmc))
+        rt_log("memstat: working set %.1f MB (peak %.1f), private %.1f MB, commit peak %.1f MB\n",
+               pmc.ws / 1048576.0, pmc.peak_ws / 1048576.0, pmc.priv / 1048576.0, pmc.peak_page / 1048576.0);
+    /* the heaps: committed regions and the bytes in use; each region and large block tagged
+     * with the allocation it lies in, to name the blocks below */
+    HANDLE heaps[64]; DWORD nh = GetProcessHeaps(64, heaps);
+    if (nh > 64) nh = 64;
+    struct { size_t commit, busy, nbusy; } hs[64] = {{0}};
+    static struct { uintptr_t base; DWORD heap; int large; } tag[2048]; int ntag = 0;
+    for (DWORD h = 0; h < nh; h++) {
+        PROCESS_HEAP_ENTRY he = {0};
+        if (!HeapLock(heaps[h])) continue;
+        while (HeapWalk(heaps[h], &he)) {
+            int large = 0;
+            if (he.wFlags & PROCESS_HEAP_REGION) hs[h].commit += he.Region.dwCommittedSize;
+            else if (he.wFlags & PROCESS_HEAP_ENTRY_BUSY) {
+                hs[h].busy += he.cbData; hs[h].nbusy++;
+                if (he.cbData < (1u << 20)) continue;
+                large = 1;
+            }
+            else continue;
+            MEMORY_BASIC_INFORMATION q;
+            if (ntag < 2048 && VirtualQuery(he.lpData, &q, sizeof q))
+                { tag[ntag].base = (uintptr_t)q.AllocationBase; tag[ntag].heap = h; tag[ntag++].large = large; }
+        }
+        HeapUnlock(heaps[h]);
+    }
+    static memblk blk[8192]; int n = 0;
+    size_t by[3] = {0}, reserved = 0;
+    MEMORY_BASIC_INFORMATION mb;
+    for (uintptr_t a = 0x10000; a < 0xfffe0000 && VirtualQuery((void *)a, &mb, sizeof mb); a = (uintptr_t)mb.BaseAddress + mb.RegionSize) {
+        if (mb.State == MEM_RESERVE) reserved += mb.RegionSize;
+        if (mb.State != MEM_COMMIT) continue;
+        int k = mb.Type == MEM_IMAGE ? 0 : mb.Type == MEM_MAPPED ? 1 : 2;
+        by[k] += mb.RegionSize;
+        uintptr_t base = (uintptr_t)mb.AllocationBase;
+        if (n && blk[n - 1].base == base) blk[n - 1].commit += mb.RegionSize;
+        else if (n < 8192) blk[n++] = (memblk){ base, mb.RegionSize, 0, mb.Type };
+        if ((uintptr_t)mb.BaseAddress + mb.RegionSize < a) break;   /* wrapped */
+    }
+    rt_log("memstat: committed image %.1f MB, mapped %.1f MB, private %.1f MB; reserved only %.1f MB; %d allocations\n",
+           by[0] / 1048576.0, by[1] / 1048576.0, by[2] / 1048576.0, reserved / 1048576.0, n);
+    qsort(blk, n, sizeof *blk, memblk_cmp);
+    for (int i = 0; i < n && i < top; i++) {
+        char name[MAX_PATH] = "";
+        if (blk[i].type == MEM_IMAGE) GetModuleFileNameA((HMODULE)blk[i].base, name, sizeof name);
+        else if (blk[i].type == MEM_MAPPED) {
+            typedef DWORD (WINAPI *mfn)(HANDLE, void *, char *, DWORD);
+            mfn f = (mfn)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetMappedFileNameA");
+            if (f) f(GetCurrentProcess(), (void *)blk[i].base, name, sizeof name);
+        }
+        else for (int t = 0; t < ntag; t++)
+            if (tag[t].base == blk[i].base) {
+                snprintf(name, sizeof name, "heap %08x%s%s", (uint32_t)(uintptr_t)heaps[tag[t].heap],
+                         heaps[tag[t].heap] == GetProcessHeap() ? " (process)" : "", tag[t].large ? ", one large block" : "");
+                break;
+            }
+        const char *s = strrchr(name, '\\');
+        rt_log("memstat: %08x %8.2f MB %s %s\n", (uint32_t)blk[i].base, blk[i].commit / 1048576.0,
+               blk[i].type == MEM_IMAGE ? "image " : blk[i].type == MEM_MAPPED ? "mapped" : "private", s ? s + 1 : name);
+    }
+    for (int k = 0; k < 8; k++) {   /* the eight largest */
+        int best = -1;
+        for (DWORD h = 0; h < nh; h++) if (hs[h].commit && (best < 0 || hs[h].commit > hs[best].commit)) best = (int)h;
+        if (best < 0) break;
+        rt_log("memstat: heap %08x%s: %.2f MB committed, %.2f MB in %u blocks in use\n", (uint32_t)(uintptr_t)heaps[best],
+               heaps[best] == GetProcessHeap() ? " (process)" : "", hs[best].commit / 1048576.0, hs[best].busy / 1048576.0, (unsigned)hs[best].nbusy);
+        hs[best].commit = 0;
+    }
+    void vkg_memstat(void); vkg_memstat();
+}
 
 /* TROPICO_SCRIPT_SCALE=1: script coordinates are 1024x768 client pixels, scaled to the
  * current game resolution (menus are laid out proportionally to the screen) */
@@ -307,6 +391,14 @@ static void pump_events(void) {
                 }
             hle_unlock();
         }
+        else if (!strcmp(e->cmd, "pad") || !strcmp(e->cmd, "padtap") || !strcmp(e->cmd, "padstick")) {
+            /* the scripted controller (pad.c): pad A+B, pad -, padtap A, padstick lx ly rx ry */
+            void pad_harness(const char *cmd, const char *args);
+            pad_harness(e->cmd, e->s);
+        }
+        else if (!strcmp(e->cmd, "uidump")) {   /* uidump: every window and control of the engine's UI (pad.c) */
+            void pad_ui_dump(void); pad_ui_dump();
+        }
         else if (!strcmp(e->cmd, "heapfind")) {  /* heapfind V: dwords, floats and doubles equal to V in all writable guest memory (debugging) */
             int32_t v = (int32_t)e->a; float fv = (float)v; double dv = (double)v; int n = 0;
             MEMORY_BASIC_INFORMATION mb;
@@ -322,6 +414,22 @@ static void pump_events(void) {
         }
         else if (!strcmp(e->cmd, "watchdouble")) {   /* watchdouble V: data breakpoint on the first double equal to V; each write is logged with the host code address (debugging) */
             harness_watch_double((int32_t)e->a);
+        }
+        else if (!strcmp(e->cmd, "memdiff")) {   /* memdiff: the image's data dwords that changed since the last memdiff (debugging) */
+            static uint32_t *snap; const uint32_t lo = 0x57c000, hi = 0x640000;
+            int n = 0;
+            if (snap)
+                for (uint32_t a = lo; a < hi && n < 400; a += 4) {
+                    uint32_t v = *(const uint32_t *)(uintptr_t)a, o = snap[(a - lo) / 4];
+                    if (v != o) { float fo, fv; memcpy(&fo, &o, 4); memcpy(&fv, &v, 4);
+                        rt_log("harness: memdiff %08x %08x -> %08x (%d -> %d, %g -> %g)\n", a, o, v, (int32_t)o, (int32_t)v, fo, fv); n++; }
+                }
+            else snap = malloc(hi - lo);
+            memcpy(snap, (const void *)(uintptr_t)lo, hi - lo);
+            rt_log("harness: memdiff snapshot (%d changed)\n", n);
+        }
+        else if (!strcmp(e->cmd, "memstat")) {   /* memstat [N]: the process's memory by kind and its N largest blocks (measuring) */
+            harness_memstat(e->a > 0 ? e->a : 30);
         }
         else if (!strcmp(e->cmd, "memdump")) {   /* memdump A: 16 dwords from guest address A (debugging) */
             const int32_t *p = (const int32_t *)(uintptr_t)(uint32_t)e->a;
@@ -448,4 +556,7 @@ void harness_shutdown(void) {
     if (f) { extern void hle_dump_counts(FILE *); hle_dump_counts(f); fclose(f); }
 }
 int harness_scripted(void) { return scripted; }
+/* milliseconds for timing controller repeats: the script's clock in scripted runs (reading it
+ * does not advance it, unlike harness_tick_count), else the system's */
+uint32_t harness_now_ms(void) { return scripted ? now() : GetTickCount(); }
 int harness_virtual_clock(void) { return scripted && !realtime && g_vsync; }

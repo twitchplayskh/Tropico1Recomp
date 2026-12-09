@@ -76,6 +76,29 @@ on every zoom step. vk_gpu.c now gives images up to 16 MB power-of-two pieces of
 (a free list per size); larger ones (the game image, render targets) keep their own memory.
 After it the worst frame of a zoom step is ~45 ms.
 
+## Memory use
+Measured with the harness command `memstat` (the process's committed memory by kind, its largest
+blocks with their owners, the heaps, and the upload ring's use), Club Tropico at 1024x768,
+NVIDIA driver, after five minutes of play:
+
+- **Upload ring.** Each of the two frames had a fixed 64 MB host-visible staging buffer: 128 MB
+  of mapped memory, while a frame used at most ~5 MB. It now starts at 8 MB. A frame that runs
+  out is flushed as before, and the ring doubles for the next frames (up to 64 MB; a zoom in
+  hardware 3D at 2880x2160 uploads ~32 MB in one frame). After ~30 s in which no frame used more
+  than a quarter of it, it halves again.
+- **Surface records.** A released DirectDraw surface kept its record (~120 bytes) for ever, so a
+  call through an old pointer finds a harmless dead object. The game makes and releases hundreds
+  of surfaces a second: ~140,000 records (17 MB) after four minutes, growing for as long as the
+  game ran. Records now wait in a queue of 4096 and are freed after that many later releases
+  (back buffers freed with their primary, which may still be held, are kept).
+
+Private memory in game went from 356 MB to 227 MB at 1024x768 (working set 368 MB to 240 MB),
+and no longer grows with play time. Screenshots of the same scripted runs before and after are
+byte for byte the same, in software mode and in hardware 3D with zooms. What is left is mostly
+the game's own heap (~50 MB of game data), the graphics driver's memory, and the runtime's heap
+(~20 MB). The D3D11/D3D12 driver DLLs that the NVIDIA Vulkan driver maps are shared code, not
+the process's own memory.
+
 ## Pointer on multi-monitor setups
 Full screen is a window covering its monitor, so the pointer could leave onto another monitor
 and edge scrolling stopped. hle_custom.c (cursor_clip_tick, from PeekMessageA) clips the pointer

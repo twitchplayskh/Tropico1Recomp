@@ -210,9 +210,14 @@ static void cursor_clip_tick(void) {
     }
 }
 
+void pad_tick(void);                                   /* pad.c: the controller */
+int pad_take_msg(void *msg, uint32_t fmin, uint32_t fmax, uint32_t remove);
+int pad_note_input(uint32_t msg, uint32_t wparam, uint32_t lparam);
 void hle_PeekMessageA(void) {
     uint32_t msg = ARG(0), hwnd = ARG(1), fmin = ARG(2), fmax = ARG(3), rem = ARG(4);
     int handled = 0;
+    pad_tick();                 /* with the guest lock held: it may call the engine's hover methods */
+    if (pad_take_msg((void *)(uintptr_t)msg, fmin, fmax, rem)) { HLE_RET(1, 5); return; }
     hle_unlock();
     int r = harness_peek_message((void *)(uintptr_t)msg, hwnd, fmin, fmax, rem, &handled);
     if (!handled) {
@@ -230,6 +235,12 @@ void hle_PeekMessageA(void) {
         if (r && (rem & PM_REMOVE) && ui_hotkey(m->message, (uint32_t)m->wParam, GetKeyState(VK_CONTROL) < 0))
             m->message = WM_NULL;
     }
+    /* real (or scripted) mouse and keyboard use hands the game back to them (pad.c) */
+    /* (and R turns the building in hand: the game does not see it then) */
+    if (r && (rem & PM_REMOVE)) {
+        MSG *m = (MSG *)(uintptr_t)msg;
+        if (pad_note_input(m->message, (uint32_t)m->wParam, (uint32_t)m->lParam)) m->message = WM_NULL;
+    }
     hle_lock();
     HLE_RET(r, 5);
 }
@@ -237,9 +248,23 @@ void hle_GetCursorPos(void) {
     POINT *p = (POINT *)(uintptr_t)ARG(0);
     int32_t x, y;
     int r;
-    if (harness_cursor_pos(&x, &y)) { p->x = x; p->y = y; r = 1; }
+    int pad_cursor(int32_t *x, int32_t *y);        /* pad.c: the controller's island cursor */
+    if (pad_cursor(&x, &y)) { p->x = x; p->y = y; r = 1; }
+    else if (harness_cursor_pos(&x, &y)) { p->x = x; p->y = y; r = 1; }
     else { hle_unlock(); r = GetCursorPos(p); hle_lock(); if (r) { int32_t x = p->x, y = p->y; ps_map_point(&x, &y); p->x = x; p->y = y; } }
     HLE_RET(r, 1);
+}
+/* SetCursor: the controller draws the game's cursor itself while it drives the island (pad.c),
+ * so it keeps the shape the game asks for and hides the system's meanwhile */
+uint32_t pad_set_cursor(uint32_t h, int *hide);
+void hle_SetCursor(void) {
+    uint32_t h = ARG(0);
+    int hide = 0;
+    uint32_t prev = pad_set_cursor(h, &hide);
+    hle_unlock();
+    HCURSOR old = SetCursor(hide ? NULL : (HCURSOR)(uintptr_t)h);
+    hle_lock();
+    HLE_RET(prev ? prev : (uint32_t)(uintptr_t)old, 1);
 }
 void hle_GetKeyboardState(void) {
     uint8_t *k = (uint8_t *)(uintptr_t)ARG(0);

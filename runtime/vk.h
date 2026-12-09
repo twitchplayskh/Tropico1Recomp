@@ -40,6 +40,18 @@ void vkg_draw(vkg_image *rt, const vkg_state *st, int type, const void *verts, u
 
 void vkg_present(void);
 int  vkg_read_screen(uint8_t **bgra, int *w, int *h);  /* malloc'd copy of the game image */
+/* outlines over the shown image (the controller's focus), in game image pixels; cleared and
+ * set again by their owner each frame */
+void vkg_overlay_clear(void);
+void vkg_overlay_frame(int x, int y, int w, int h, int thickness, uint32_t argb);
+/* a cursor at game image point x, y, drawn at its own size (pixels with alpha >= 128; the
+ * image stays the caller's until the next clear) */
+void vkg_overlay_cursor(int x, int y, int w, int h, int hot_x, int hot_y, const uint32_t *bgra);
+/* a picture over the shown image (the controller's button glyphs), blended: its top left at
+ * game image point x, y, drawn w x h game image pixels (scaled, filtered), its alpha times
+ * alpha / 255. px is pw x ph straight-alpha BGRA, the caller's for good and never changed: it is
+ * uploaded once, the first time it is seen. */
+void vkg_overlay_image(int x, int y, int w, int h, int pw, int ph, const uint32_t *px, int alpha);
 
 /* ---- vk_ddraw.c */
 void vk_init(void);                                    /* reads TROPICO_RENDERER */

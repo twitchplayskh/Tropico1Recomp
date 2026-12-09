@@ -132,6 +132,14 @@ static void hbuf_free(hbuf *b) {
  * present until the next present (or a flush). serial counts submissions; done_serial is
  * the last one known complete, which gates reuse of freed images and texture slots. */
 #define NFRAMES 2
+/* The upload ring starts small (a frame here uploads a few MB) and grows when a frame runs out:
+ * that frame is flushed as before, and each frame's ring is remade at the doubled size when it
+ * next begins. A zoom in hardware 3D at 2880x2160 uploads ~32 MB in one frame, so it can grow
+ * to 64 MB; after a quiet half minute it halves again. A fixed 64 MB, as before, kept 128 MB
+ * of mapped memory for ~5 MB of use. */
+#define RING_START (8u << 20)
+#define RING_MAX (64u << 20)
+static uint32_t ring_peak[2], ring_flushes, ring_want = RING_START, ring_quiet;
 typedef struct {
     VkCommandBuffer cb; VkFence fence; VkSemaphore acquire;
     uint64_t serial;
@@ -183,7 +191,17 @@ static void begin_cmd(void) {
     VkCommandBufferBeginInfo bi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     CK(vkBeginCommandBuffer(f->cb, &bi));
     f->serial = serial_next++;
+    /* after ~30 s (2000 frames) in which no frame used more than a quarter of the ring, halve it */
+    ring_quiet = f->stg_off * 4 <= ring_want ? ring_quiet + 1 : 0;
+    if (ring_want > RING_START && ring_quiet > 2000) {
+        ring_want /= 2; ring_quiet = 0;
+        rt_log("vk: upload ring shrinks to %u MB (frames use little of it)\n", ring_want >> 20);
+    }
     f->vtx_off = f->stg_off = 0;
+    if (f->stg.size != ring_want) {   /* the ring's size changed: this frame's is remade (its last use is done) */
+        hbuf_free(&f->stg);
+        hbuf_new(&f->stg, ring_want, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    }
     recording = 1;
     cur_pipe = VK_NULL_HANDLE; cur_cull = cur_topo = -1; pc_valid = 0; memset(&cur_scissor, 0xff, sizeof cur_scissor);
     vkCmdBindDescriptorSets(f->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, playout, 0, 1, &dset, 0, NULL);
@@ -225,6 +243,11 @@ static uint8_t *ring(int stg, uint32_t size, uint32_t align, uint32_t *off) {
     uint32_t *o = stg ? &f->stg_off : &f->vtx_off;
     uint32_t at = (*o + align - 1) & ~(align - 1);
     if (at + size > b->size) {
+        ring_flushes++;
+        if (stg && b->size < RING_MAX && b->size * 2 > ring_want) {
+            ring_want = b->size * 2;
+            rt_log("vk: upload ring grows to %u MB (a frame needed more)\n", ring_want >> 20);
+        }
         flush_wait();
         begin_cmd();
         f = &fr[fi];
@@ -234,7 +257,9 @@ static uint8_t *ring(int stg, uint32_t size, uint32_t align, uint32_t *off) {
         if (size > b->size) {
             uint32_t ns = b->size; while (ns < size) ns *= 2;
             rt_log("vk: %s ring grown to %u MB\n", stg ? "upload" : "vertex", ns >> 20);
-            wait_frame(f);                      /* nothing recorded uses it yet; older frames done */
+            /* begin_cmd waited for this frame's last use and nothing recorded uses it yet. Waiting
+             * on its fence here hung for good: begin_cmd reset it and it is not submitted. */
+            if (stg && ns > ring_want) ring_want = ns;   /* keep the size, not remake it smaller */
             hbuf_free(b);
             hbuf_new(b, ns, stg ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
             if (!stg) { VkDeviceSize zero = 0; vkCmdBindVertexBuffers(f->cb, 0, 1, &b->buf, &zero); }
@@ -242,7 +267,19 @@ static uint8_t *ring(int stg, uint32_t size, uint32_t align, uint32_t *off) {
     }
     *o = at + size;
     *off = at;
+    if (*o > ring_peak[stg]) ring_peak[stg] = *o;
     return b->ptr + at;
+}
+/* memstat (harness): the rings' sizes and the most a frame used since the last call */
+void vkg_memstat(void) {
+    if (!dev) return;
+    rt_log("memstat: vk upload ring %u MB x%d, peak %.2f MB, %u flushes; vertex ring %u MB x%d, peak %.2f MB; image pool %d x 64 MB\n",
+           fr[0].stg.size >> 20, NFRAMES, ring_peak[1] / 1048576.0, ring_flushes, fr[0].vtx.size >> 20, NFRAMES,
+           ring_peak[0] / 1048576.0, npblk);
+    for (int i = 0; i < NFRAMES; i++)
+        rt_log("memstat: vk frame %d: upload ring at %08x, vertex ring at %08x\n", i,
+               (uint32_t)(uintptr_t)fr[i].stg.ptr, (uint32_t)(uintptr_t)fr[i].vtx.ptr);
+    ring_peak[0] = ring_peak[1] = 0;
 }
 
 /* ------------------------------------------------------------------ images */
@@ -573,6 +610,108 @@ static void raw_barrier(VkImage img, VkImageLayout from, VkImageLayout to) {
     vkCmdPipelineBarrier(cmd(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &b);
 }
 
+/* Outlines drawn over the game image when it is shown (the controller's focus): in game image
+ * pixels, set by their owner each frame. They go on the swapchain image after the game image
+ * is scaled onto it, so the game's own surfaces never hold them. */
+#define OVL_MAX 8
+static struct { int x, y, w, h, t; uint32_t argb; } ovl[OVL_MAX];
+static int novl;
+static struct { int x, y, w, h, hx, hy; const uint32_t *px; } ocur;
+static int noimg;
+void vkg_overlay_clear(void) { novl = 0; ocur.px = NULL; noimg = 0; }
+void vkg_overlay_cursor(int x, int y, int w, int h, int hot_x, int hot_y, const uint32_t *bgra) {
+    ocur.x = x; ocur.y = y; ocur.w = w; ocur.h = h; ocur.hx = hot_x; ocur.hy = hot_y; ocur.px = bgra;
+}
+void vkg_overlay_frame(int x, int y, int w, int h, int t, uint32_t argb) {
+    if (novl < OVL_MAX && w > 0 && h > 0 && t > 0) { ovl[novl].x = x; ovl[novl].y = y; ovl[novl].w = w; ovl[novl].h = h; ovl[novl].t = t; ovl[novl].argb = argb; novl++; }
+}
+/* Blended pictures (the controller's glyphs): drawn with the Direct3D pipeline onto a copy of
+ * the game image, which is then shown in its place. Each picture's texture is made the first
+ * time its pixels are seen and kept. */
+#define OIMG_MAX 32
+static struct { int x, y, w, h, pw, ph, a; const uint32_t *px; } oimg[OIMG_MAX];
+static struct { const uint32_t *px; vkg_image *tex; } otex[OIMG_MAX * 4];
+static int notex;
+static vkg_image *ocomp;                          /* the game image with the pictures on it */
+void vkg_overlay_image(int x, int y, int w, int h, int pw, int ph, const uint32_t *px, int alpha) {
+    if (noimg < OIMG_MAX && px && w > 0 && h > 0 && pw > 0 && ph > 0 && alpha > 0) {
+        oimg[noimg].x = x; oimg[noimg].y = y; oimg[noimg].w = w; oimg[noimg].h = h;
+        oimg[noimg].pw = pw; oimg[noimg].ph = ph; oimg[noimg].px = px; oimg[noimg].a = alpha > 255 ? 255 : alpha;
+        noimg++;
+    }
+}
+static vkg_image *overlay_tex(int k) {
+    for (int i = 0; i < notex; i++) if (otex[i].px == oimg[k].px) return otex[i].tex;
+    if (notex >= OIMG_MAX * 4) return NULL;
+    vkg_image *t = vkg_image_new(VKG_TEX, oimg[k].pw, oimg[k].ph);
+    uint8_t *p = vkg_upload_begin(t, 0, 0, oimg[k].pw, oimg[k].ph);
+    memcpy(p, oimg[k].px, (size_t)oimg[k].pw * oimg[k].ph * 4);
+    vkg_upload_end();
+    otex[notex].px = oimg[k].px; otex[notex].tex = t; notex++;
+    return t;
+}
+/* the image to show: the game image, or a copy of it with the pictures blended on */
+static vkg_image *overlay_compose(void) {
+    if (!noimg) return screen;
+    if (ocomp && (ocomp->w != screen->w || ocomp->h != screen->h)) { vkg_image_free(ocomp); ocomp = NULL; }
+    if (!ocomp) ocomp = vkg_image_new(VKG_RT, screen->w, screen->h);
+    vkg_image *tex[OIMG_MAX];
+    for (int k = 0; k < noimg; k++) tex[k] = overlay_tex(k);
+    vkg_copy(screen, NULL, ocomp, 0, 0);
+    for (int k = 0; k < noimg; k++) {
+        if (!tex[k]) continue;
+        /* texture x diffuse (white, the picture's alpha), blended by source alpha */
+        vkg_state st; memset(&st, 0, sizeof st);
+        st.scissor = (RECT){ 0, 0, ocomp->w, ocomp->h };
+        st.stage[0] = 4 | 2 << 8 | 0 << 16; st.stage[1] = 4 | 2 << 8 | 0 << 16;
+        st.stage[2] = 1; st.stage[3] = 1;
+        st.tex[0] = (uint32_t)vkg_image_slot(tex[k]) | 3u << 16;   /* linear, clamped */
+        st.tex[1] = 0xffff;
+        st.blend = 1; st.src = 5; st.dst = 6; st.cull = 1;          /* SRCALPHA, INVSRCALPHA */
+        struct { float x, y, z, rhw; uint32_t diffuse, specular; float u, v; } q[4];
+        float x0 = oimg[k].x - 0.5f, y0 = oimg[k].y - 0.5f, x1 = x0 + oimg[k].w, y1 = y0 + oimg[k].h;
+        uint32_t dc = (uint32_t)oimg[k].a << 24 | 0xffffff;
+        float pos[4][4] = { { x0, y0, 0, 0 }, { x1, y0, 1, 0 }, { x0, y1, 0, 1 }, { x1, y1, 1, 1 } };
+        for (int i = 0; i < 4; i++) {
+            q[i].x = pos[i][0]; q[i].y = pos[i][1]; q[i].z = 0; q[i].rhw = 1;
+            q[i].diffuse = dc; q[i].specular = 0; q[i].u = pos[i][2]; q[i].v = pos[i][3];
+        }
+        vkg_draw(ocomp, &st, 5, q, 4);
+    }
+    return ocomp;
+}
+
+/* the same outlines on a copy of the game image (screenshots) */
+static void overlay_cpu(uint8_t *p, int W, int H) {
+    for (int k = 0; k < noimg; k++)                   /* the pictures, nearest pixel */
+        for (int y = 0; y < oimg[k].h; y++)
+            for (int x = 0; x < oimg[k].w; x++) {
+                int X = oimg[k].x + x, Y = oimg[k].y + y;
+                if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+                uint32_t c = oimg[k].px[(y * oimg[k].ph / oimg[k].h) * oimg[k].pw + x * oimg[k].pw / oimg[k].w];
+                uint32_t a = (c >> 24) * (uint32_t)oimg[k].a / 255;
+                if (!a) continue;
+                uint8_t *d = p + ((size_t)Y * W + X) * 4;
+                for (int i = 0; i < 3; i++) d[i] = (uint8_t)((((c >> (8 * i)) & 255) * a + d[i] * (255 - a)) / 255);
+            }
+    for (int k = 0; k < novl; k++)
+        for (int y = ovl[k].y; y < ovl[k].y + ovl[k].h; y++)
+            for (int x = ovl[k].x; x < ovl[k].x + ovl[k].w; x++) {
+                if (x < 0 || y < 0 || x >= W || y >= H) continue;
+                if (x >= ovl[k].x + ovl[k].t && x < ovl[k].x + ovl[k].w - ovl[k].t &&
+                    y >= ovl[k].y + ovl[k].t && y < ovl[k].y + ovl[k].h - ovl[k].t) continue;
+                memcpy(p + ((size_t)y * W + x) * 4, &ovl[k].argb, 4);
+            }
+    if (ocur.px)
+        for (int y = 0; y < ocur.h; y++)
+            for (int x = 0; x < ocur.w; x++) {
+                int X = ocur.x - ocur.hx + x, Y = ocur.y - ocur.hy + y;
+                uint32_t c = ocur.px[y * ocur.w + x];
+                if (X < 0 || Y < 0 || X >= W || Y >= H || (c >> 24) < 128) continue;
+                memcpy(p + ((size_t)Y * W + X) * 4, &c, 4);
+            }
+}
+
 void vkg_present(void) {
     if (!screen) return;
     if (!swapchain || sc_stale) {
@@ -586,7 +725,23 @@ void vkg_present(void) {
         }
     }
     begin_cmd();
+    vkg_image *shown = overlay_compose();
     end_rendering();
+    /* the outlines' pixels, staged before the image is acquired (staging may flush) */
+    uint32_t ovl_off[OVL_MAX]; int ovl_t[OVL_MAX];
+    uint32_t ovl_len = sc_ext.width > sc_ext.height ? sc_ext.width : sc_ext.height;
+    for (int k = 0; k < novl; k++) {
+        int t = (int)((int64_t)ovl[k].t * sc_ext.height / (screen->h ? screen->h : 1));
+        ovl_t[k] = t < ovl[k].t ? ovl[k].t : t;
+        uint32_t n = (ovl_len + 8) * (uint32_t)ovl_t[k];
+        uint8_t *p = ring(1, n * 4, 16, &ovl_off[k]);
+        for (uint32_t i = 0; i < n; i++) memcpy(p + i * 4, &ovl[k].argb, 4);
+    }
+    uint32_t cur_off = 0;
+    if (ocur.px) {
+        uint8_t *p = ring(1, (uint32_t)(ocur.w * ocur.h * 4), 16, &cur_off);
+        memcpy(p, ocur.px, (size_t)ocur.w * ocur.h * 4);
+    }
     frame_t *f = &fr[fi];
     uint32_t idx;
     /* a bounded wait: with the window covered or in the background an image may not come */
@@ -622,11 +777,55 @@ void vkg_present(void) {
         VkImageSubresourceRange rr = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
         vkCmdClearColorImage(cb, sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &rr);
     }
-    barrier(screen, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    barrier(shown, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     VkImageBlit b = { { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { { 0, 0, 0 }, { gw, gh, 1 } },
                       { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { { fx, fy, 0 }, { fx + dw, fy + dh, 1 } } };
-    vkCmdBlitImage(cb, screen->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
+    vkCmdBlitImage(cb, shown->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
                    linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+    if (novl || ocur.px) {
+        /* blit then copy to the same image: the copies wait for the blit's writes */
+        VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT };
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    }
+    for (int k = 0; k < novl; k++) {
+        /* the frame in swapchain pixels, clipped to the image */
+        int x0 = fx + (int)((int64_t)ovl[k].x * dw / gw), y0 = fy + (int)((int64_t)ovl[k].y * dh / gh);
+        int x1 = fx + (int)((int64_t)(ovl[k].x + ovl[k].w) * dw / gw), y1 = fy + (int)((int64_t)(ovl[k].y + ovl[k].h) * dh / gh);
+        int t = ovl_t[k];
+        if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > cw) x1 = cw; if (y1 > ch) y1 = ch;
+        if (x1 - x0 <= 2 * t || y1 - y0 <= 2 * t) continue;
+        int er[4][4] = { { x0, y0, x1 - x0, t }, { x0, y1 - t, x1 - x0, t },
+                         { x0, y0 + t, t, y1 - y0 - 2 * t }, { x1 - t, y0 + t, t, y1 - y0 - 2 * t } };
+        VkBufferImageCopy c[4];
+        for (int e = 0; e < 4; e++) {
+            VkBufferImageCopy ci = { ovl_off[k], (uint32_t)er[e][2], (uint32_t)er[e][3], { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                                     { er[e][0], er[e][1], 0 }, { (uint32_t)er[e][2], (uint32_t)er[e][3], 1 } };
+            c[e] = ci;
+        }
+        vkCmdCopyBufferToImage(cb, f->stg.buf, sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 4, c);
+    }
+    if (ocur.px) {
+        /* the cursor at its own size, its opaque pixels as one copy per run in each row */
+        VkBufferImageCopy c[256]; uint32_t n = 0;
+        int ox = fx + (int)((int64_t)ocur.x * dw / gw) - ocur.hx, oy = fy + (int)((int64_t)ocur.y * dh / gh) - ocur.hy;
+        for (int y = 0; y < ocur.h && n < 250; y++) {
+            int Y = oy + y;
+            if (Y < 0 || Y >= ch) continue;
+            for (int x = 0; x < ocur.w && n < 250; ) {
+                while (x < ocur.w && (ocur.px[y * ocur.w + x] >> 24) < 128) x++;
+                int s = x;
+                while (x < ocur.w && (ocur.px[y * ocur.w + x] >> 24) >= 128) x++;
+                int a = ox + s, b = ox + x;
+                if (a < 0) { s -= a; a = 0; }
+                if (b > cw) b = cw;
+                if (b <= a) continue;
+                VkBufferImageCopy ci = { cur_off + (uint32_t)(y * ocur.w + s) * 4, 0, 0, { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                                         { a, Y, 0 }, { (uint32_t)(b - a), 1, 1 } };
+                c[n++] = ci;
+            }
+        }
+        if (n) vkCmdCopyBufferToImage(cb, f->stg.buf, sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, n, c);
+    }
     raw_barrier(sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     submit(f->acquire, sc_done[idx]);
     VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &sc_done[idx], 1, &swapchain, &idx, NULL };
@@ -648,6 +847,7 @@ int vkg_read_screen(uint8_t **out, int *w, int *h) {
     *out = malloc((size_t)W * H * 4);
     memcpy(*out, b.ptr, (size_t)W * H * 4);
     hbuf_free(&b);
+    overlay_cpu(*out, W, H);
     *w = W; *h = H;
     return 1;
 }
@@ -738,7 +938,7 @@ int vkg_init(void) {
         VkSemaphoreCreateInfo sci = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
         CK(vkCreateSemaphore(dev, &sci, NULL, &fr[i].acquire));
         hbuf_new(&fr[i].vtx, 8u << 20, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-        hbuf_new(&fr[i].stg, 64u << 20, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        hbuf_new(&fr[i].stg, ring_want, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
     }
 
     for (int i = 0; i < 4; i++) {

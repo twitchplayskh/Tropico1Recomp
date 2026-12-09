@@ -359,12 +359,26 @@ static void free_surf(surf *s) {
     if (s->img) { vkg_image_free(s->img); s->img = NULL; }
     free(s->mem); s->mem = NULL;
 }
+/* A released surface keeps its record, marked dead, so a late call through an old pointer
+ * finds a harmless object. Kept for ever, the records added up: the game makes and releases
+ * hundreds of surfaces a second, ~140,000 records (17 MB) in four minutes of play. Records
+ * whose count reached 0 now wait in a queue and are freed after 4096 later releases. (A back
+ * buffer freed with its primary can still be held elsewhere, so its record is never freed.) */
+#define SURF_GRAVE 4096
+static void bury_surf(surf *s) {
+    static surf *grave[SURF_GRAVE]; static unsigned next;
+    surf *old = grave[next % SURF_GRAVE];
+    grave[next++ % SURF_GRAVE] = s;
+    if (old && old->dead && old->ref == 0) free(old);
+}
 static uint32_t s_release(const uint32_t *a) {
     surf *s = P(a[0]);
     if (s->ref > 0 && --s->ref == 0) {
         if (s->back) { s->back->ref = 0; free_surf(s->back); }
         if (s == primary) primary = NULL;
+        int was_dead = s->dead;
         free_surf(s);
+        if (!was_dead) bury_surf(s);
     }
     return (uint32_t)s->ref;
 }

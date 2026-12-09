@@ -234,8 +234,13 @@ static void offsets(const shifted_t *s, int *dx, int *dy, int *dw, int *dh) {
     *dw = s->ax == 3 ? (int)ex : 0; *dh = s->ay == 3 ? (int)ey : 0;
     *dx += s->trim; *dw -= s->trim;   /* cut off its left part (the status line, kept to the right piece) */
 }
+/* a moved control still there: the engine frees windows' controls, and freed memory can be
+ * given back to the system, so its pages are checked before it is read */
+static int alive(const shifted_t *s) {
+    return s->c >= 0x10000 && !IsBadReadPtr((const void *)(uintptr_t)s->c, 0x13) && M32(s->c) == s->vt;
+}
 static int same(const shifted_t *s, int shifted) {
-    if (M32(s->c) != s->vt || M16(s->c + 4) != s->id || M16(s->c + 6) != s->type) return 0;
+    if (!alive(s) || M16(s->c + 4) != s->id || M16(s->c + 6) != s->type) return 0;
     int x = (int16_t)M16(s->c + 0xb), y = (int16_t)M16(s->c + 0xd), dx = 0, dy = 0, dw, dh;
     if (shifted) offsets(s, &dx, &dy, &dw, &dh);
     return x == s->x + dx && y == s->y + dy;
@@ -251,6 +256,18 @@ static void apply_all(int on) {
         sh[k++] = *s;
     }
     nsh = k;
+}
+
+/* 0x52aa60 control destructor (base; every control's runs it), ECX = the control: it is
+ * forgotten here, so its memory, freed and given to another control, is never taken for it */
+void pad_ctl_gone(uint32_t c);   /* pad.c */
+void hook_52aa60(rt_cpu *cpu) {
+    uint32_t c = cpu->ECX;
+    int k = 0;
+    for (int i = 0; i < nsh; i++) if (sh[i].c != c) sh[k++] = sh[i];
+    nsh = k;
+    if (tut == c) tut = 0;
+    pad_ctl_gone(c);
 }
 
 static int settings_hidden(uint32_t c);
@@ -289,6 +306,14 @@ static void add_child(uint32_t c, int x, int y, int w, int h) {
      * (a building's drop-down list opens above its moved button): moving it again would put it
      * off screen */
     if (g_active && (x + w > 3200 || y + h > 2400)) return;
+    /* ... and so was one added where a moved control now is: the list's background pictures,
+     * made at its button's place with no size yet (they were moved again and drawn a whole
+     * extra width to the right, over the money and the date) */
+    if (g_active)
+        for (int i = 0; i < nsh; i++)
+            if (sh[i].c != c && sh[i].x != x && alive(&sh[i]) &&
+                (int16_t)M16(sh[i].c + 0xb) == x && (int16_t)M16(sh[i].c + 0xd) + (int16_t)M16(sh[i].c + 0x11) >= y &&
+                (int16_t)M16(sh[i].c + 0xd) - 400 <= y) return;
     int ax, ay;
     uint16_t type = M16(c + 6);
     int trim = 0;
@@ -475,7 +500,7 @@ static int panel_draw(rt_cpu *cpu) {
             cpu->ESP -= 4; W32(cpu->ESP, 0x502ba8u);
         }
         W32(cpu->ESP + 4, (uint32_t)d[i].x); W32(cpu->ESP + 8, (uint32_t)d[i].y);
-        W32(cpu->ESP + 12, 1);
+    W32(cpu->ESP + 12, 1);
         W32(cpu->ESP + 16, (uint32_t)d[i].x0); W32(cpu->ESP + 20, (uint32_t)d[i].y0);
         W32(cpu->ESP + 24, (uint32_t)d[i].x1); W32(cpu->ESP + 28, (uint32_t)(H - 1));
         lf_501b90(cpu);
@@ -483,7 +508,35 @@ static int panel_draw(rt_cpu *cpu) {
     }
     return 1;
 }
-void f_501b90(rt_cpu *cpu) { if (!panel_draw(cpu)) lf_501b90(cpu); }
+/* Windows laid over the right piece carry, at their left, a strip of the left piece's edge, made
+ * to join the left piece when the two touch (4:3): in their full-screen pictures (the build
+ * panel's frame, a person's panel, ...: drawn from 0x502ba8 at x = the extra width, as they
+ * moved right with the piece) and in the first tab of a row that starts left of the frame (the
+ * edicts' 6200: buttons, drawn from 0x518430 with the button in ESI). Split apart, that strip
+ * stood alone over the island as a grey slab left of the frame, so these draws are clipped to
+ * the right piece. */
+static void clip_to_right_piece(rt_cpu *cpu) {
+    int32_t ex = panel_extra(), edge = PANEL_SPLIT + ex;
+    uint32_t ret = M32(cpu->ESP), c = cpu->ESI;
+    if (!g_active || ex <= 0 || M32(cpu->ESP + 12) || !c || c == pic) return;
+    if (ret == 0x502ba8u) {
+        if ((int32_t)M32(cpu->ESP + 4) != ex || (int16_t)M16(c + 0xf) < 3200) return;
+    } else if (ret == 0x5184e7u) {
+        uint32_t win = M32(c + 0x5a);
+        if (!win || M32(c) != 0x57e1b8u) return;
+        int32_t x = (int32_t)M32(win + 0x11) + (int16_t)M16(c + 0xb), y = (int32_t)M32(win + 0x15) + (int16_t)M16(c + 0xd);
+        if (y < 1200 || x >= edge || x + (int16_t)M16(c + 0xf) <= edge) return;
+    } else return;
+    int W, H; res_current_size(&W, &H);
+    float fx; uint32_t v = M32(0x5a0ffc); memcpy(&fx, &v, 4);
+    W32(cpu->ESP + 12, 1);
+    W32(cpu->ESP + 16, (uint32_t)(int32_t)(edge * fx + 0.5f)); W32(cpu->ESP + 20, 0);
+    W32(cpu->ESP + 24, (uint32_t)(W - 1)); W32(cpu->ESP + 28, (uint32_t)(H - 1));
+}
+void f_501b90(rt_cpu *cpu) {
+    clip_to_right_piece(cpu);
+    if (!panel_draw(cpu)) lf_501b90(cpu);
+}
 
 /* 0x4e86af, window drag loop (0x4e8600..): the mouse point (event at EBP, x +0x18, y +0x1c) has
  * just been clamped to 0..3199 x 0..2399 into ECX / EAX; clamp it to the larger space instead */

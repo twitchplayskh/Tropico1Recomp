@@ -555,6 +555,22 @@ static uint8_t *rle_encode(const uint32_t *g, int w, int h, size_t *size) {
     return b;
 }
 
+/* a sprite's shape (pad.c's focus outlines): 1 where it is drawn, 0 where it is clear or only
+ * shadow; its size and its offset. 0 when it is not a sprite this can read. */
+int res_sprite_mask(uint32_t s, uint8_t *mask, int maxn, int *w, int *h, int *ox, int *oy) {
+    int sw = (int16_t)M16(s + 4), sh = (int16_t)M16(s + 6);
+    if (sw <= 0 || sh <= 0 || sw > 2048 || sh > 2048 || sw * sh > maxn) return 0;
+    uint32_t data = M32(s + 9);
+    if (data < 0x10000) return 0;
+    uint32_t *g = malloc(sizeof *g * (size_t)sw * sh);
+    if (!g) return 0;
+    int ok = rle_decode((const uint8_t *)(uintptr_t)data, sw, sh, g);
+    if (ok) for (int i = 0; i < sw * sh; i++) mask[i] = (g[i] >> 24) != PX_NONE && (g[i] >> 24) != PX_SHADOW;
+    free(g);
+    *w = sw; *h = sh; *ox = (int16_t)M16(s + 0); *oy = (int16_t)M16(s + 2);
+    return ok;
+}
+
 static int sc_count, sc_fail;
 /* scale sprite s (engine data pointer and header in place) by f; L = its level */
 static void detach_texture(uint32_t s);

@@ -10,6 +10,7 @@
 4f729e   # water image load: animated set in hardware 3D too (water.c)
 4e87c0   # .WIN window load (uiscale.c)
 4e8710   # window add child (uiscale.c)
+52aa60   # control destructor: moved controls forgotten (uiscale.c)
 5150be   # mode change: UI conversion factors stored, apply the UI size (uiscale.c)
 4e86af   # window drag: mouse clamp covers the larger virtual space (uiscale.c)
 4e762c   # message over the island (speed): its box moves to the centre of the larger space (uiscale.c)
