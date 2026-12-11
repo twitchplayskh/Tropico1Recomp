@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "runtime.h"
+#include "vsync.h"
 #include "vk.h"
 #include "vk_spv.h"
 
@@ -518,8 +519,11 @@ static VkSwapchainKHR swapchain;
 static VkImage sc_img[8]; static VkSemaphore sc_done[8]; static uint32_t sc_n;
 static VkExtent2D sc_ext;
 static VkFormat sc_fmt;
-static VkPresentModeKHR sc_mode;
+static VkPresentModeKHR sc_mode = (VkPresentModeKHR)-1;
+static VkPresentModeKHR sc_pm[16]; static uint32_t sc_npm;   /* what the surface offers */
 static int sc_stale;
+/* the VSync box changed (vsync.c): a new swapchain at the next present */
+void vk_present_mode_changed(void) { sc_stale = 1; }
 
 static void drop_swapchain(void) {
     vkDeviceWaitIdle(dev);
@@ -564,14 +568,22 @@ static int make_swapchain(void) {
         sc_fmt = fm[0].format;
         for (uint32_t i = 0; i < n; i++)
             if (fm[i].format == VK_FORMAT_B8G8R8A8_UNORM && fm[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) sc_fmt = fm[i].format;
-        VkPresentModeKHR pm[16]; n = 16;
-        vkGetPhysicalDeviceSurfacePresentModesKHR(phys, surface, &n, pm);
+        sc_npm = 16;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(phys, surface, &sc_npm, sc_pm);
+    }
+    {
+        /* VSync on (vsync.c): FIFO, every frame shown for one refresh. Off: immediate (may
+         * tear), else mailbox. TROPICO_VK_PRESENT=fifo|immediate|mailbox overrides. */
         const char *e = getenv("TROPICO_VK_PRESENT");
-        VkPresentModeKHR want[3] = { VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_FIFO_KHR };
-        if (e && !strcmp(e, "fifo")) want[0] = want[1] = VK_PRESENT_MODE_FIFO_KHR;
+        VkPresentModeKHR want[3] = { VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_FIFO_KHR };
+        if (vsync_present_fifo()) want[0] = want[1] = VK_PRESENT_MODE_FIFO_KHR;
+        if (e && !strcmp(e, "mailbox")) want[0] = VK_PRESENT_MODE_MAILBOX_KHR;
         if (e && !strcmp(e, "immediate")) want[0] = VK_PRESENT_MODE_IMMEDIATE_KHR;
+        VkPresentModeKHR was = sc_mode;
         sc_mode = VK_PRESENT_MODE_FIFO_KHR;
-        for (int k = 2; k >= 0; k--) for (uint32_t i = 0; i < n; i++) if (pm[i] == want[k]) sc_mode = want[k];
+        for (int k = 2; k >= 0; k--) for (uint32_t i = 0; i < sc_npm; i++) if (sc_pm[i] == want[k]) sc_mode = want[k];
+        if (sc_mode != was) rt_log("vk: present mode %s\n", sc_mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO (VSync)" :
+                                   sc_mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : "immediate");
     }
     VkSurfaceCapabilitiesKHR caps;
     VkResult cr = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys, surface, &caps);

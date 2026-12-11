@@ -1,16 +1,17 @@
 # Audio tab
 
-The settings book gets a fourth tab, **Audio**, with four sliders:
+The settings book gets a fourth tab, **Audio**, with five sliders:
 
 | Slider | Controls |
 |---|---|
+| Sound Volume | the game's own master volume for sounds, moved here from the Overview tab |
 | Sound Effects | buildings, people, nature, the interface (Miles quick sounds) |
-| Music | the background music; the same value as Music Volume on the Overview tab |
+| Music | the background music: the game's own Music Volume (no longer on the Overview tab) |
 | Dialogue | voice streams: the radio announcer, citizens, the tutorial narrator |
 | Cutscenes | every Bink video: the intro, the cutscenes and the moving menu backgrounds |
 
-Sound Effects and Dialogue are multiplied with the game's own Sound Volume, so that slider
-still works as a master for both. Music is the game's own setting. Effects, dialogue and
+Sound Effects and Dialogue are multiplied with Sound Volume, so it still works as a master
+for both. Music is the game's own setting. Effects, dialogue and
 videos are kept in `<overlay>\data2\recomp_audio.txt` (`effects N`, `dialogue N`,
 `cutscenes N`, 0..100); a missing file means 100 for all.
 
@@ -23,9 +24,17 @@ videos are kept in `<overlay>\data2\recomp_audio.txt` (`effects N`, `dialogue N`
   ids, the page of tab 4 and new positions, and fed back to the loader before the real end.
   Hook `491937` keeps tab 4 visible, and its label text comes from the text-by-id override
   (`4f1f40`), which also serves the slider names and tooltips.
+- **The Overview tab.** At the same end marker the game's own controls are already built. A
+  control keeps its record's fields from `+4`: id, type, page (`+9`), x, y, w, h (`+0xb`;
+  the rectangle again at `+0x4c`), and tabs show and hide controls by page. The Sound Volume
+  row moves to the page of tab 4, above Sound Effects, so the game still runs it. Music
+  Volume and Reduced Graphics Shifting move off the page (x - 20000, as the game hides its
+  own border slider). Resolution moves up to the first row, and a copy of the Full Screen
+  checkbox under it is the VSync box ([vsync.md](vsync.md)). Reduced Graphics Shifting is
+  kept off (config byte `+0x97`); it redrew the whole screen in hardware 3D for old cards.
 - **Values.** Hooks on the book's value refresh (`490a60`), handler registration (`491d14`)
-  and change handler (`491280`) show, register and apply the four sliders. Music goes through
-  the game's own music-volume function, so the Overview slider stays in step.
+  and change handler (`491280`) show, register and apply the four new sliders. Music goes
+  through the game's own music-volume function.
 - **Volumes.** The Miles and Bink imports touched are custom HLE handlers (`hle_spec.txt`):
   `AIL_open_stream` / `AIL_set_stream_volume` scale streams under `voice\` by Dialogue,
   `AIL_quick_set_volume` / `AIL_quick_play` scale effects, and `BinkOpen` sets

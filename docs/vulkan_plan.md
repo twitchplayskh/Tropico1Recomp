@@ -19,7 +19,7 @@ a machine without Vulkan 1.3 (automatic fallback at DirectDrawCreateEx).
   in `runtime/vk_spv.h`, which is kept in the tree.
 - The game frame lives in a "screen" image at the game resolution. Present blits it into the
   window with the aspect kept (black bars); `TROPICO_VK_FILTER=nearest|linear` (default:
-  nearest for integer scales, linear otherwise), `TROPICO_VK_PRESENT=mailbox|immediate|fifo`.
+  nearest for integer scales, linear otherwise), `TROPICO_VK_PRESENT=mailbox|immediate|fifo` (else from the VSync box).
   Presents happen at the frame pacer's boundary (`vk_frame_boundary`), or at the Blt itself in
   loops without the pacer (loading screens).
 - Fullscreen does not change the display mode: the window covers its monitor. Mouse coordinates
@@ -66,7 +66,7 @@ off. Shoreline surf still differs (software draws a dithered sand edge, hardware
 - 8-bit palettised modes are not offered (the game reports them unavailable, as on modern DirectDraw).
 - Point lists and untransformed vertices are not drawn (not used by the engine; logged once).
 - The 32-bit Vulkan validation layer is not installed (`TROPICO_VK_VALIDATE=1` falls back).
-- Live (unscripted) play has not been timed; mailbox present with the 64 Hz pacer is the default.
+- Present mode follows the VSync box (FIFO when ticked, immediate when not): see `vsync.md`.
 
 ## Image memory pool (zoom stalls)
 A zoom makes ~700 new textures and frees the ~700 of the old zoom level. With one

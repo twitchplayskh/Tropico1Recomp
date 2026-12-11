@@ -730,10 +730,11 @@ void f_511b80(rt_cpu *cpu) {
     lf_511b80(cpu);
 }
 
-/* engine fatal-error routine: ECX = message (may be null); it exits without a box when windowed */
+/* engine exit routine: ECX = error message, or null for a normal quit (File menu > Quit,
+ * closing the window); it exits without a box when windowed */
 void hook_4e9b30(rt_cpu *cpu) {
-    const char *m = cpu->ECX ? (const char *)(uintptr_t)cpu->ECX : "(null)";
-    rt_log("FATAL (engine): %.300s [edx=%08x ret=%08x]\n", m, cpu->EDX, M32(cpu->ESP));
+    if (!cpu->ECX) { rt_log("engine: exit, no error (ret=%08x)\n", M32(cpu->ESP)); return; }
+    rt_log("FATAL (engine): %.300s [edx=%08x ret=%08x]\n", (const char *)(uintptr_t)cpu->ECX, cpu->EDX, M32(cpu->ESP));
 }
 
 /* with TROPICO_RES_DEBUG, list the image resources and whether their first sprite is one

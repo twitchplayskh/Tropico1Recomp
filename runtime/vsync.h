@@ -7,3 +7,6 @@ uint32_t vsync_ms(void);
 uint32_t vsync_tick_count(int main_thread);
 uint64_t vsync_wait_after(uint64_t n);
 void vsync_sleep(uint32_t ms);
+int vsync_enabled(void);
+void vsync_set(int on);
+int vsync_present_fifo(void);

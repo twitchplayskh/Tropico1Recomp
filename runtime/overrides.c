@@ -914,6 +914,22 @@ void f_516210(rt_cpu *cpu) {
     ui_frame_boundary();
     pace_last = vsync_wait_after(pace_last);
     if (g_fs) fs_frame_begin();
+    /* "Reduced Graphics Shifting" (redraw the whole screen in hardware 3D) is no longer in the
+     * settings: kept off (config byte +0x97 set = off) */
+    uint32_t cfg = M32(0x612fec);
+    if (cfg && !M8(cfg + 0x97)) W8(cfg + 0x97, 1);
+    /* as the original: no simulation step within 8 ms of the last one (0 when [0x61aec4] is
+     * set) unless one is forced, only a redraw (0x4e62d0). It matters over 125 Hz and with
+     * VSync off; at 64 Hz (scripted runs) and 60 Hz every frame steps. */
+    {
+        int32_t since = (int32_t)(engine_ms() - M32(0x61aefc));
+        int32_t min = M32(0x61aec4) ? 0 : 8;
+        if (M32(0x61aefc) && since >= 0 && since <= min && !M32(0x616414)) {
+            cpu->EAX = 0; cpu->ECX = 0;
+            f_4e62d0(cpu);                 /* tail jump */
+            return;
+        }
+    }
     uint32_t esp0 = cpu->ESP, full = 0;
     if (!M32(0x61aef4) && !M32(0x5f7a78)) {
         int f = M32(M32(0x616380) + 0x58) != 0;

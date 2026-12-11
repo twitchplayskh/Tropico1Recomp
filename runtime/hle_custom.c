@@ -213,6 +213,7 @@ static void cursor_clip_tick(void) {
 void pad_tick(void);                                   /* pad.c: the controller */
 int pad_take_msg(void *msg, uint32_t fmin, uint32_t fmax, uint32_t remove);
 int pad_note_input(uint32_t msg, uint32_t wparam, uint32_t lparam);
+int harness_stalled(void);
 void hle_PeekMessageA(void) {
     uint32_t msg = ARG(0), hwnd = ARG(1), fmin = ARG(2), fmax = ARG(3), rem = ARG(4);
     int handled = 0;
@@ -234,6 +235,17 @@ void hle_PeekMessageA(void) {
         /* interface size hotkeys (uiscale.c): the game does not see them */
         if (r && (rem & PM_REMOVE) && ui_hotkey(m->message, (uint32_t)m->wParam, GetKeyState(VK_CONTROL) < 0))
             m->message = WM_NULL;
+    }
+    /* WM_PAINT stays in the queue until the window is validated, and the game's paint
+     * handler (0x52cab0, from the window procedure 0x516c90) has early exits with no
+     * BeginPaint/EndPaint: minimised, no DirectDraw surfaces yet, a paint already
+     * running. After anything that repaints the window (restore from minimised, an
+     * overlay, Alt+Tab) its message loop 0x516ff0 got WM_PAINT for ever and the game
+     * froze, using one core. The game still gets this WM_PAINT; it cannot repeat. */
+    { MSG *m = (MSG *)(uintptr_t)msg; if (r && m->message == WM_PAINT && (rem & PM_REMOVE) && m->hwnd) ValidateRect(m->hwnd, NULL); }
+    if (r && harness_stalled()) {        /* what keeps the game's message loop busy (harness.c) */
+        static int nlog; MSG *m = (MSG *)(uintptr_t)msg;
+        if (nlog++ < 40) rt_log("stall: message %04x wparam %08x lparam %08x hwnd %p remove %u\n", m->message, (unsigned)m->wParam, (unsigned)m->lParam, m->hwnd, rem);
     }
     /* real (or scripted) mouse and keyboard use hands the game back to them (pad.c) */
     /* (and R turns the building in hand: the game does not see it then) */

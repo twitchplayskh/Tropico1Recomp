@@ -27,3 +27,4 @@
 491d14   # settings book registers its handlers: the Audio sliders too (audio.c)
 491280   # settings control changed: the Audio sliders (audio.c)
 51ee9f   # edge scrolling: by the time that passed, not at least 45 ms a pass (advanced.c)
+52d0d8   # paint handler epilogue: EndPaint and the paint flag when the early jump skipped them (window.c)

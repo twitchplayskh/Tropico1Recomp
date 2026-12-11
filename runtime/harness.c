@@ -503,7 +503,78 @@ int harness_peek_message(void *msgp, uint32_t hwnd, uint32_t fmin, uint32_t fmax
 
 /* Only the main guest thread advances virtual time; guest callbacks on other threads
  * (Miles timers) see it but must not move it, or event timing depends on thread races. */
-void harness_set_main_thread(void) { main_tid = GetCurrentThreadId(); fs_main = 1; fs_init(); }
+/* Stall watchdog: when the main thread has drawn no frame for 5 seconds, log where it is
+ * (the host code it runs, return addresses on its host stack -> lifted functions via the
+ * linker map, and return addresses on the guest stack -> game code), once per stall. It
+ * is how a freeze in live play (Alt+Tab, a screenshot tool) shows what it waits on.
+ * Quiet while the window is minimised or the game is paused in a modal Windows call. */
+static rt_cpu **main_cpu_slot;
+static volatile int stalled;          /* a stall was reported and frames have not moved since */
+int harness_stalled(void) { return stalled; }
+static HANDLE main_thread;
+static DWORD WINAPI stall_watch(void *unused) {
+    (void)unused;
+    HMODULE me = NULL;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(void *)stall_watch, &me);
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)((const uint8_t *)me + ((const IMAGE_DOS_HEADER *)me)->e_lfanew);
+    uintptr_t lo = (uintptr_t)me, hi = lo + nt->OptionalHeader.SizeOfImage;
+    uint32_t last = g_frames; int quiet = 0, reported = 0, reports = 0;
+    for (;;) {
+        Sleep(1000);
+        uint32_t f = g_frames;
+        if (f != last) {
+            stalled = 0;
+            if (reported) rt_log("stall: frames move again (%u) after %d s\n", f, quiet);
+            last = f; quiet = 0; reported = 0; continue;
+        }
+        if (++quiet < 5 || reported || reports >= 20 || (g_hwnd && IsIconic(g_hwnd))) continue;
+        reported = 1; reports++;
+        CONTEXT c; memset(&c, 0, sizeof c); c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+        if (SuspendThread(main_thread) == (DWORD)-1) continue;
+        int got = GetThreadContext(main_thread, &c);
+        char line[2048]; int n = 0;
+        HWND fg = GetForegroundWindow();
+        n += snprintf(line + n, sizeof line - n, "stall: no frame for %d s (frame %u, window %s, %s)\n", quiet, f,
+                      fg == g_hwnd ? "in front" : "behind", g_hwnd && IsIconic(g_hwnd) ? "minimised" : "shown");
+        if (got) {
+            n += snprintf(line + n, sizeof line - n, "stall: host code refs %08lx", (unsigned long)c.Eip);
+            const uint32_t *sp = (const uint32_t *)(uintptr_t)c.Esp;
+            MEMORY_BASIC_INFORMATION mb;
+            if (VirtualQuery(sp, &mb, sizeof mb)) {
+                const uint32_t *end = (const uint32_t *)((const uint8_t *)mb.BaseAddress + mb.RegionSize);
+                for (int i = 0, k = 0; sp + i < end && i < 16384 && k < 40; i++)
+                    if (sp[i] >= lo && sp[i] < hi) { n += snprintf(line + n, sizeof line - n, " %08x", sp[i]); k++; }
+            }
+            n += snprintf(line + n, sizeof line - n, "\n");
+        }
+        rt_cpu *cpu = main_cpu_slot ? *main_cpu_slot : NULL;
+        if (cpu) {
+            n += snprintf(line + n, sizeof line - n, "stall: guest stack");
+            MEMORY_BASIC_INFORMATION mb;
+            uint32_t gsp = cpu->ESP;
+            if (VirtualQuery((void *)(uintptr_t)gsp, &mb, sizeof mb) && mb.State == MEM_COMMIT)
+                for (int i = 0, k = 0; i < 4096 && k < 40; i++) {
+                    uint32_t a = gsp + 4 * i;
+                    if (a + 4 > (uint32_t)(uintptr_t)mb.BaseAddress + mb.RegionSize) break;
+                    uint32_t v = M32(a);
+                    if (v >= 0x401000 && v < 0x580000) { n += snprintf(line + n, sizeof line - n, " %08x", v); k++; }
+                }
+            n += snprintf(line + n, sizeof line - n, "\n");
+        }
+        ResumeThread(main_thread);      /* (logging only after: the main thread may hold the log's lock) */
+        rt_log("%s", line);
+        stalled = 1;
+    }
+    return 0;
+}
+
+void harness_set_main_thread(void) {
+    main_tid = GetCurrentThreadId(); fs_main = 1; fs_init();
+    main_cpu_slot = &t_cpu;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &main_thread, THREAD_ALL_ACCESS, FALSE, 0);
+    const char *e = getenv("TROPICO_STALL_WATCH");
+    if (!e || *e != '0') CloseHandle(CreateThread(NULL, 0, stall_watch, NULL, 0, NULL));
+}
 /* GetTickCount / Sleep for guest code. With the VSync clock (default) both go to vsync.c,
  * in live play too; TROPICO_VSYNC=0 restores the old behaviour (real time, or in scripted
  * runs a virtual clock advancing `tick` ms per call). */
@@ -535,11 +606,24 @@ int harness_keyboard_state(uint8_t *k) {
 void harness_frame(void) {
     if (GetCurrentThreadId() != main_tid && main_tid) return;
     g_frames++;
-    if ((!scripted || realtime) && !(g_frames % 128)) {   /* live play: log the achieved frame rate */
-        static LARGE_INTEGER t0; LARGE_INTEGER t, f;
-        QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f);
-        if (t0.QuadPart) rt_log("frames: %u, %.2f fps over the last 128\n", g_frames, 128.0 * f.QuadPart / (t.QuadPart - t0.QuadPart));
-        t0 = t;
+    if (!scripted || realtime) {   /* live play: log the achieved frame rate and how even it is */
+        static LARGE_INTEGER t0, prev, f; static double lo = 1e9, hi, dts[128]; static int ndt;
+        LARGE_INTEGER t; QueryPerformanceCounter(&t);
+        if (!f.QuadPart) QueryPerformanceFrequency(&f);
+        if (prev.QuadPart && ndt < 128) {
+            double dt = 1000.0 * (t.QuadPart - prev.QuadPart) / f.QuadPart;
+            dts[ndt++] = dt; if (dt < lo) lo = dt; if (dt > hi) hi = dt;
+        }
+        prev = t;
+        if (!(g_frames % 128)) {
+            if (t0.QuadPart && ndt) {
+                double avg = 1000.0 * (t.QuadPart - t0.QuadPart) / f.QuadPart / 128; int off = 0;
+                for (int i = 0; i < ndt; i++) if (dts[i] > avg * 1.25 || dts[i] < avg * 0.75) off++;
+                rt_log("frames: %u, %.2f fps over the last 128, frame time %.1f..%.1f ms, %d off by >25%%\n",
+                       g_frames, 1000.0 / avg, lo, hi, off);
+            }
+            t0 = t; lo = 1e9; hi = 0; ndt = 0;
+        }
     }
 }
 /* once per main-loop pass (pacer): count a frame when no EndPaint did. In hardware 3D the

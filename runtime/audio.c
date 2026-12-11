@@ -32,6 +32,7 @@
 #include "lifted.h"
 #include "advanced.h"
 #include "vk.h"
+#include "vsync.h"
 
 void lf_550b61(rt_cpu *cpu);
 void lf_4f1f40(rt_cpu *cpu);
@@ -42,7 +43,10 @@ enum { FX, MUSIC, VOICE, CUT, NROW };
 enum { PAGE = 0x1e37, ID_LABEL = 0x1f01, ID_SLIDER = 0x1f11, ID_VALUE = 0x1f21, TXT = 0x7f00 };
 /* the Advanced tab (advanced.c): the page of tab 5, its checkboxes, their label and help texts */
 enum { ADV_PAGE = 0x1e38, ID_ADV = 0x1f31, TXT_ADV = TXT + 0x01, TXT_ADV_LABEL = TXT + 0x40, TXT_ADV_HELP = TXT + 0x60 };
-static const int row_y[NROW] = { 270, 390, 510, 630 };
+static const int row_y[NROW] = { 390, 510, 630, 750 };   /* under the game's Sound Volume (270) */
+/* the Overview: a VSync checkbox (a copy of Full Screen) under Resolution */
+enum { VSYNC_Y = 390 };
+enum { OV_PAGE = 0x1e33, ID_VSYNC = 0x1f41, TXT_VSYNC = TXT + 0x30, TXT_VSYNC_HELP = TXT + 0x31 };
 static int vol[NROW] = { 100, -1, 100, 100 };   /* percent; music is the game's own setting */
 
 /* ------------------------------------------------------------------ settings file */
@@ -77,6 +81,9 @@ static const char *const texts[] = {
              "Sets the volume of the background music.",
              "Sets the volume of spoken dialogue: the radio announcer, your citizens and the tutorial.",
              "Sets the volume of the videos: the intro, the cutscenes and the moving menu backgrounds.",
+    [0x30] = "VSync",
+             "Shows each frame for exactly one refresh of the monitor: smooth movement and no tearing. "
+             "Unticked, frames are shown as soon as they are drawn: the lowest delay, but the picture may tear.",
 };
 /* 0x4f1f40, text by id (ECX); ids TXT.. are ours */
 void f_4f1f40(rt_cpu *cpu) {
@@ -99,6 +106,7 @@ static int capturing;
 static uint32_t last_fd; static int64_t stream_fd = -1;    /* the window file (an image a control loads is read in between) */
 static uint8_t *inj; static size_t ninj, injcap, injpos; static int injecting;
 static int have_tab;                                 /* the book being built has the Audio controls */
+static uint32_t book_win;                            /* the settings book window being built */
 
 static void buf_add(uint8_t **b, size_t *n, size_t *cap_, const void *p, size_t k) {
     if (*n + k > *cap_) { *cap_ = (*n + k) * 2 + 4096; *b = realloc(*b, *cap_); }
@@ -122,8 +130,9 @@ void f_550b61(rt_cpu *cpu) {
 }
 
 /* called from hook_4e87c0 (uiscale.c): a .WIN window starts loading; from = its caller */
-void audio_win_load(uint32_t from) {
+void audio_win_load(uint32_t from, uint32_t win) {
     capturing = from == 0x491b33;   /* the settings book */
+    if (capturing) book_win = win;
     ncap = 0; nrec = 0; stream_fd = -1; injecting = 0;
     if (capturing) have_tab = 0;
 }
@@ -183,6 +192,46 @@ static int clone(uint16_t from, uint16_t id, int y, uint16_t txt, uint16_t ntxt)
     return clone_on(from, id, PAGE, y, txt, ntxt, 0, 0);
 }
 
+/* ------------------------------------------------------------------ moving the game's own controls
+ * A control mirrors its record from +4: id, type, a byte, page (+9), x, y, w, h (+0xb..); the
+ * same rectangle again at +0x4c. Tabs show and hide controls by page. */
+static uint32_t book_ctl(uint16_t id, int y) {
+    if (!book_win) return 0;
+    int n = 0;
+    for (uint32_t c = M32(book_win + 0x61); c && n < 600; c = M32(c + 0x62), n++)
+        if (M16(c + 4) == id && (y < 0 || ((int16_t)M16(c + 0xd) == y && M16(c + 9) == OV_PAGE))) return c;
+    return 0;
+}
+static void ctl_move(uint32_t c, uint16_t page, int dx, int dy, int dw) {
+    if (page) W16(c + 9, page);
+    W16(c + 0xb, (uint16_t)((int16_t)M16(c + 0xb) + dx)); W16(c + 0xd, (uint16_t)((int16_t)M16(c + 0xd) + dy));
+    W16(c + 0x4c, (uint16_t)((int16_t)M16(c + 0x4c) + dx)); W16(c + 0x4e, (uint16_t)((int16_t)M16(c + 0x4e) + dy));
+    W16(c + 0xf, (uint16_t)((int16_t)M16(c + 0xf) + dw)); W16(c + 0x50, (uint16_t)((int16_t)M16(c + 0x50) + dw));
+}
+/* The Overview loses Sound Volume (to the Audio tab, above Sound Effects), Music Volume (the
+ * Audio tab has it) and Reduced Graphics Shifting; Resolution moves up to the first row. */
+static int relayout(void) {
+    uint32_t snd[3] = { book_ctl(0x1e68, -1), book_ctl(0x1e81, -1), book_ctl(0x1e82, -1) };
+    uint32_t mus[3] = { book_ctl(0x1e69, -1), book_ctl(0x1e83, -1), book_ctl(0x1e84, -1) };
+    uint32_t res[3] = { book_ctl(0, 510), book_ctl(0x1ea4, -1), book_ctl(0x1ea5, -1) };
+    uint32_t shift = book_ctl(0x1eaa, -1);
+    if (getenv("TROPICO_WIN_DUMP")) {
+        int n = 0;
+        for (uint32_t c = book_win ? M32(book_win + 0x61) : 0; c && n < 600; c = M32(c + 0x62), n++)
+            if (M16(c + 9) == OV_PAGE) rt_log("book ctl id %x page %x y %d\n", M16(c + 4), M16(c + 9), (int16_t)M16(c + 0xd));
+        rt_log("book win %08x: %d controls; %x %x %x / %x %x %x / %x %x %x / %x\n", book_win, n, snd[0], snd[1], snd[2], mus[0], mus[1], mus[2], res[0], res[1], res[2], shift);
+    }
+    for (int i = 0; i < 3; i++) if (!snd[i] || !mus[i] || !res[i]) return 0;
+    if (!shift || M16(snd[1] + 9) != OV_PAGE) return 0;
+    for (int i = 0; i < 3; i++) {
+        ctl_move(snd[i], PAGE, i ? 120 : 0, 0, i ? 0 : 120);   /* lined up with the Audio rows */
+        ctl_move(mus[i], 0, -20000, 0, 0);   /* off the page, as the game hides its border slider */
+        ctl_move(res[i], 0, 0, 270 - (int16_t)M16(res[i] + 0xd), 0);
+    }
+    ctl_move(shift, 0, -20000, 0, 0);
+    return 1;
+}
+
 /* 0x4e88a5: the window loader has read the next record's marker ([ESP+0x18]); 0x7d4 ends the window */
 void hook_4e88a5(rt_cpu *cpu) {
     if (!capturing) return;
@@ -216,6 +265,9 @@ void hook_4e88a5(rt_cpu *cpu) {
     for (int i = 0; i < ADV_COUNT && ok; i++)
         ok &= clone_on(0x1ee3, (uint16_t)(ID_ADV + i), ADV_PAGE, 270 + 100 * i, 0x0b46, (uint16_t)(TXT_ADV_LABEL + i),
                        0x0b47, (uint16_t)(TXT_ADV_HELP + i));
+    /* VSync: a copy of Full Screen (label text 2854, help 2855) under Resolution */
+    if (ok) ok &= clone_on(0x1ea0, ID_VSYNC, OV_PAGE, VSYNC_Y, 0x0b26, TXT_VSYNC, 0x0b27, TXT_VSYNC_HELP);
+    if (ok && !relayout()) { rt_log("audio: the Overview's controls are not as expected\n"); ok = 0; }
     if (!ok) { rt_log("audio: no Audio tab (settings.win not as expected)\n"); return; }
     uint32_t end = 0x7d4;
     buf_add(&inj, &ninj, &injcap, &end, 4);
@@ -265,6 +317,7 @@ void hook_490a60(rt_cpu *cpu) {
     W32(0x5f801c, M32(0x5f801c) + 1);
     for (int r = 0; r < NROW; r++) show_row(cpu, r);
     for (int i = 0; i < ADV_COUNT; i++) win_msg(cpu, 0x79, ID_ADV + i, (uint32_t)adv_on(i));   /* ticked or not */
+    win_msg(cpu, 0x79, ID_VSYNC, (uint32_t)vsync_enabled());
     W32(0x5f801c, M32(0x5f801c) - 1);
 }
 /* 0x490254, the book's message handler (0x490140), message 0xca: control [ESI+4] changed to
@@ -274,6 +327,7 @@ void hook_490254(rt_cpu *cpu) {
     if (!have_tab) return;
     int i = (int)M32(cpu->ESI + 4) - ID_ADV;
     if (i >= 0 && i < ADV_COUNT) adv_set(i, M32(cpu->ESI + 8) != 0);
+    if (M32(cpu->ESI + 4) == ID_VSYNC) vsync_set(M32(cpu->ESI + 8) != 0);
 }
 /* 0x491d14: the book has registered its handlers (0x401a2d -> 0x491280); ours too */
 void hook_491d14(rt_cpu *cpu) {

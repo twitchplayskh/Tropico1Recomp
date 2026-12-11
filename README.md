@@ -11,8 +11,11 @@ renderer is replaced by Vulkan. On top of that come:
 - **A larger mouse pointer** on big screens (1.5x at 2160 lines; `TROPICO_CURSOR_SCALE` sets it).
 - **A resolution selector** in the settings with one position per resolution; F6/F7 step
   through the same list.
-- **An Audio tab** in the settings book with separate volumes for sound effects, music,
-  dialogue and videos (not in the original game).
+- **An Audio tab** in the settings book with all the volumes: the game's Sound Volume, and
+  separate ones for sound effects, music, dialogue and videos (not in the original game).
+- **VSync and even frame pacing**: a VSync box under Resolution (on at first) shows every
+  frame for exactly one refresh of your monitor, at its full rate (60, 144, 240 Hz...).
+  Unticked, frames are shown as soon as they are drawn. See [docs/vsync.md](docs/vsync.md).
 - **An Advanced tab** after it with optional fixes, one checkbox each, all off at first so
   the game plays as the original: mute the game while it is in the background, and fix the
   Paradise Island bug that pays hotel rent and bordello, casino and nightclub visits into
@@ -24,7 +27,7 @@ renderer is replaced by Vulkan. On top of that come:
   extra software. The game's own interface with a focus outline and button prompts, a cursor
   on the left stick and the camera on the right. Mouse and keyboard take over as soon as
   they are used. See [docs/controller.md](docs/controller.md).
-- Hardware 3D at any resolution (Settings, Graphics; recommended at 4K), Alt+Tab and screenshot tools handled, the game's own
+- Hardware 3D at any resolution (Settings, Graphics; recommended at 4K), Alt+Tab, minimising and screenshot tools handled (the game's paint bug that froze or crashed it is fixed), the game's own
   PrintScreen screenshots working again.
 
 
@@ -82,7 +85,8 @@ once more (the button says **Build & Play** until it is), and your saves and set
 
 More in `docs/`: `ui_size.md` (interface size, widescreen, resolutions, settings page),
 `release.md` (the user-side build and the release package), `vulkan_plan.md` (the renderer),
-`audio.md` (the Audio tab), `advanced.md` (the Advanced tab and borderless full screen).
+`audio.md` (the Audio tab), `advanced.md` (the Advanced tab and borderless full screen),
+`vsync.md` (VSync and frame pacing).
 
 ## Building from source
 

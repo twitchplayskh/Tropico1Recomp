@@ -22,6 +22,61 @@ Before that, it took the original game's setting, which is often windowed. After
 run, the Full Screen box on the Overview tab (or F4) decides, as before. That box's help text
 now says that full screen is borderless.
 
+### Freezes and crashes after Alt+Tab, minimising or a screenshot tool
+
+These are always on; they are not options. The freezes and crashes came from a bug in the
+game's own WM_PAINT handler (`0x52cab0`), which borderless full screen does not avoid.
+
+The handler works like this:
+
+1. It sets a "paint in progress" flag (`[0x61c7f4]`).
+2. It calls BeginPaint.
+3. It clips the area to repaint to the display mode.
+4. If nothing is left after clipping, it jumps straight to its exit (`0x52cdd0` to
+   `0x52d0d8`). That jump skips both EndPaint and the line that clears the flag.
+
+Two situations leave nothing after clipping:
+
+- the window is minimised, so it has no client area;
+- the repainted area lies outside the game's resolution. The window covers the whole monitor,
+  so a snipping tool, a notification or a restore that repaints anything right of x 640 in the
+  640x480 menus is enough.
+
+Once the flag is stuck, two things go wrong:
+
+- **Freeze:** every later WM_PAINT stops at the flag without calling BeginPaint, so Windows
+  sends it again and again. The game's message loop (`0x516ff0`) never gets back to drawing:
+  the picture freezes while one CPU core is busy.
+- **Crash:** the next display setup (`0x52e480`) also stops at the flag. That happens when the
+  game goes from the menus to the island, or changes resolution or renderer. No surfaces are
+  made, and the first screen clear (`0x4ffdd0`) writes to address 0.
+
+The fixes:
+
+- Hook `52d0d8` (`runtime/window.c`) does what the jump skipped: EndPaint with the
+  handler's own paint structure, and the flag cleared. The log says `window: paint with
+  nothing to draw` when it does.
+- The message loop (`hle_PeekMessageA`) marks the window as painted when it hands the game a
+  WM_PAINT. The game still gets the paint, but it cannot repeat. This also covers the
+  handler's other early exits (minimised, no surfaces yet).
+- A watchdog thread (`runtime/harness.c`) logs where the game is if no frame has been drawn
+  for 5 seconds while the window is not minimised. Such a log has `stall:` lines with the
+  game's call stack and the messages that keep it busy. `TROPICO_STALL_WATCH=0` turns it off.
+
+`tools/focus_stress.py` takes focus away from a running game, over and over, in each of
+these ways:
+
+- minimise;
+- a full-screen topmost overlay;
+- focus switching quickly between that overlay and the game;
+- Alt+Tab;
+- copying the screen;
+- the real Print Screen key.
+
+After each step it checks that frames keep coming. Before these fixes it froze the game on
+the first minimise and crashed it during the switch from the menus to the island. After them,
+it ran two rounds in the menus and two on the island with no freeze or crash.
+
 ## How it works
 
 - **The tab** (`runtime/audio.c`, with the Audio tab). The book's code already handles five

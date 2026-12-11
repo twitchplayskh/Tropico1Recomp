@@ -213,7 +213,7 @@ static void size_windows(int on) {
 
 void hook_4e87c0(rt_cpu *cpu) {
     cur_win = cpu->ECX; cur_from = M32(cpu->ESP);
-    void audio_win_load(uint32_t from); audio_win_load(cur_from);
+    void audio_win_load(uint32_t from, uint32_t win); audio_win_load(cur_from, cpu->ECX);
     int placed = M32(cpu->ESP + 4) != 0 || M32(cpu->ESP + 8) != 0;
     if (placed && cur_from > 0x4829d0 && cur_from < 0x482f79) placed = 2;   /* info panels: kept to the bottom */
     note_window(cpu->ECX, placed);
