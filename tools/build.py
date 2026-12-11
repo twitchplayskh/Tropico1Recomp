@@ -13,11 +13,14 @@ ap.add_argument('--game', default=os.environ.get('TROPICO_DIR', r'E:\steam\steam
                 help='game folder holding Tropico.EXE')
 ap.add_argument('--out', default=None, help='where Tropico_recomp.exe and tropico_core.dll go (default build/bin_<variant>)')
 ap.add_argument('--from-recipe', action='store_true',
-                help='make the export from tools/recipe/tropico.recipe and the game\'s own EXE (pypcode) instead of '
-                     'using the Ghidra export; the user-side build (tools/launcher.py)')
+                help='make the export from tools/recipe/tropico.recipe and the game\'s own EXE (pypcode); the '
+                     'default, and what the user-side build (tools/launcher.py) does')
+ap.add_argument('--ghidra', action='store_true',
+                help='lift the Ghidra export (build/export/tropico.pcode) as it is, without the recipe\'s repairs '
+                     '(tools/recipe_repair.py)')
 a = ap.parse_args()
 game = os.path.abspath(a.game)
-os.environ['TROPICO_DIR'] = game          # lift.py reads jump tables from the game's EXE
+os.environ['TROPICO_DIR'] = game
 
 def find_cc():
     # a release carries llvm-mingw in toolchain\ (tools/make_release.py); else the PATH
@@ -33,7 +36,7 @@ os.makedirs(obj, exist_ok=True)
 os.makedirs(gen, exist_ok=True)
 export = os.path.join(ROOT, 'build', 'export', 'tropico.pcode')
 recipe = os.path.join(ROOT, 'tools', 'recipe', 'tropico.recipe')
-if a.from_recipe or not os.path.exists(export):
+if not a.ghidra or not os.path.exists(export):
     # user-side: the export is made from the recipe and the user's own EXE
     export = os.path.join(ROOT, 'build', 'export_user', 'tropico.pcode')
     os.makedirs(os.path.dirname(export), exist_ok=True)

@@ -1,7 +1,7 @@
 /* Advanced settings tab: optional fixes and features (advanced.c) */
 #pragma once
 
-enum { ADV_MUTE_BACKGROUND, ADV_TOURISM_ONCE, ADV_GOODS_PILES, ADV_COUNT };
+enum { ADV_MUTE_BACKGROUND, ADV_TOURISM_ONCE, ADV_GOODS_PILES, ADV_EDGE_SCROLL, ADV_COUNT };
 
 int adv_on(int i);
 void adv_set(int i, int on);

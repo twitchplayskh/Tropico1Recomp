@@ -345,10 +345,14 @@ static uint32_t parse_buttons(const char *s) {
 }
 uint32_t harness_now_ms(void);
 /* pad B1+B2 (held), pad - (none), padtap B (held for a moment), padstick lx ly rx ry */
+static float cur_px = -1, cur_py;                /* the world cursor, game pixels */
 void pad_harness(const char *cmd, const char *args) {
     virt_on = 1;
     if (!strcmp(cmd, "pad")) { virt.held = (args[0] == '-') ? 0 : parse_buttons(args); virt_tap_until = 0; }
     else if (!strcmp(cmd, "padtap")) { virt.held = parse_buttons(args); virt_tap_until = harness_now_ms() + 60; }
+    else if (!strcmp(cmd, "padcursor")) {        /* padcursor x y: the world cursor, game pixels (tests) */
+        int x = 0, y = 0; sscanf(args, "%d %d", &x, &y); cur_px = (float)x; cur_py = (float)y;
+    }
     else if (!strcmp(cmd, "padstick")) {
         int a[4] = {0};
         sscanf(args, "%d %d %d %d", &a[0], &a[1], &a[2], &a[3]);
@@ -483,12 +487,14 @@ static int focusable(uint32_t c, int *x, int *y, int *w, int *h) {
  * island view is shown those belong to the island's context (gather returns 0), and only a
  * window over them with other controls (a dialog, the game menu) is a menu. */
 static int island_up;                            /* the island view is shown (set by gather) */
+/* The edicts' panel (6200..6299: its tabs, edicts and texts) sits on the island like the build
+ * panel and leaves the island clickable, as some edicts are issued by clicking a person or a
+ * building on the map: it is part of the island's interface too. */
+static int hud_id(unsigned id) { return !id || (id >= 200 && id < 600) || (id >= 6200 && id < 6300); }
 static int hud_window(uint32_t w) {
     int n = 0;
-    for (uint32_t c = M32(w + 0x61); c && n < 600; c = M32(c + 0x62), n++) {
-        unsigned id = M16(c + 4);
-        if (id && (id < 200 || id >= 600)) return 0;
-    }
+    for (uint32_t c = M32(w + 0x61); c && n < 600; c = M32(c + 0x62), n++)
+        if (!hud_id(M16(c + 4))) return 0;
     return 1;
 }
 static void regroup(void);
@@ -530,6 +536,13 @@ static uint32_t find_ctl(unsigned id) {
             if (M16(c + 4) == id && ctl_shown(c, 0)) return c;
     }
     return 0;
+}
+/* the island view's camera, its top left in game pixels (the harness's "camera") */
+int pad_camera(int *x, int *y) {
+    uint32_t v = find_ctl(253), cam = v ? v + 0x7a : 0;   /* the camera is inside the control */
+    if (!cam) return 0;
+    *x = (int32_t)M32(cam + 8); *y = (int32_t)M32(cam + 0xc);
+    return 1;
 }
 /* press an interface button as the mouse would */
 static int press_ctl(unsigned id) {
@@ -689,7 +702,6 @@ static float fget(uint32_t a) { float f; uint32_t v = M32(a); memcpy(&f, &v, 4);
 #define PX_TO_UY 0x5a1000
 #define UX_TO_PX 0x5a0ffc
 #define UY_TO_PX 0x5a1004
-static float cur_px = -1, cur_py;                /* the world cursor, game pixels */
 static int world = 1;                            /* 1: the cursor has A and B, 0: the panel's focus */
 static int lheld;                                /* the left button is down for the cursor */
 static uint32_t last_island_ms;
@@ -1122,8 +1134,18 @@ static void island_tick(uint32_t now) {
         if (act_pressed(ACT_CONFIRM) && focus && !is_wage(M16(focus + 4))) {
             int i = cand_of(focus);
             unsigned id = M16(focus + 4);
-            if (padlog) rt_log("pad: activate id %u\n", id);
-            post_click(cands[i].x + cands[i].w / 2, cands[i].y + cands[i].h / 2);
+            /* an edict picked again: its picture in the round window (312, shown only for an
+             * edict that can be issued now), which asks the advisor and issues it */
+            static unsigned edict_last;
+            if (id >= 6240 && id < 6250 && id == edict_last && find_ctl(312)) {
+                if (padlog) rt_log("pad: edict %u again: the round window's picture (312)\n", id);
+                press_ctl(312);
+                edict_last = 0;
+            } else {
+                if (padlog) rt_log("pad: activate id %u\n", id);
+                post_click(cands[i].x + cands[i].w / 2, cands[i].y + cands[i].h / 2);
+                edict_last = id;
+            }
             if (id >= 440 && id < 450) {         /* a building to place: the cursor takes over */
                 world = 1; focus = 0; hold_slot = (int)id - 440; hold_cat = build_category();
                 if (padlog) rt_log("pad: placing, the cursor has the island\n");

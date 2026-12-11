@@ -70,7 +70,17 @@ void rt_fatal(const char *fmt, ...) {
     ExitProcess(3);
 }
 
-void rt_missing(uint32_t t) { rt_fatal("jump/call to unlifted guest address %08x", t); }
+/* An address no lifted function starts at: named by the lifted function below it, so a report
+ * says whether it lies inside known code (a jump into the middle of a function: a jump table or
+ * an instruction the analysis missed, see tools/recipe_repair.py) or past it (code never found). */
+extern const rt_fnent rt_fntable[]; extern const unsigned rt_fntable_count;
+void rt_missing(uint32_t t) {
+    unsigned lo = 0, hi = rt_fntable_count;
+    while (hi - lo > 1) { unsigned m = (lo + hi) / 2; if (rt_fntable[m].addr <= t) lo = m; else hi = m; }
+    if (rt_fntable_count && rt_fntable[lo].addr <= t)
+        rt_fatal("jump/call to unlifted guest address %08x (f_%x + 0x%x)", t, rt_fntable[lo].addr, t - rt_fntable[lo].addr);
+    rt_fatal("jump/call to unlifted guest address %08x", t);
+}
 void rt_trap(uint32_t a) { rt_fatal("guest trap (int3/int1) at %08x", a); }
 
 /* ------------------------------------------------------------------ asm helpers */
@@ -294,7 +304,28 @@ static void native_call_from_guest(rt_cpu *cpu, uint32_t target) {
     cpu->ESP += 4 + popped;
 }
 
+/* TROPICO_TRACE_DISPATCH=1: every guest address reached through a computed call or jump (a
+ * function pointer, a vtable, a jump table's default) is written once, when first seen, to
+ * dispatch_targets.txt: the targets static analysis has to account for (tools/discovery_stats.py,
+ * tools/research/compare_codemap.py). Off, it costs one test of a flag per dispatch. */
+static int g_trace_dispatch = -1;
+static uint8_t *g_dispatch_seen;
+static FILE *g_dispatch_file;
+static void trace_dispatch(uint32_t t) {
+    if (g_trace_dispatch < 0) {
+        const char *e = getenv("TROPICO_TRACE_DISPATCH"); g_trace_dispatch = e && *e == '1';
+        if (g_trace_dispatch) { g_dispatch_seen = calloc(TEXT_SIZE / 8 + 1, 1); g_dispatch_file = fopen(rt_out_path("dispatch_targets.txt"), "w"); }
+        if (!g_dispatch_seen || !g_dispatch_file) g_trace_dispatch = 0;
+    }
+    if (!g_trace_dispatch || t - TEXT_START >= TEXT_SIZE) return;
+    uint32_t i = t - TEXT_START;
+    if (g_dispatch_seen[i >> 3] & (1u << (i & 7))) return;
+    g_dispatch_seen[i >> 3] |= (uint8_t)(1u << (i & 7));
+    fprintf(g_dispatch_file, "%08x%s\n", t, rt_lookup[i] ? "" : " unlifted"); fflush(g_dispatch_file);
+}
+
 void rt_dispatch(rt_cpu *cpu, uint32_t t) {
+    if (g_trace_dispatch) trace_dispatch(t);
     if (t - TEXT_START < TEXT_SIZE) {
         rt_fn f = rt_lookup[t - TEXT_START];
         if (!f) rt_missing(t);

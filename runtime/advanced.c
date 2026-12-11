@@ -29,6 +29,10 @@ static option opts[ADV_COUNT] = {
     [ADV_GOODS_PILES] = { "goods_piles", "Fix Phantom Goods Piles",
         "Fixes a bug that leaves piles of raw materials beside factories after they are used up. "
         "Over the years they heap up although the factory's input is nearly empty.", 0 },
+    [ADV_EDGE_SCROLL] = { "edge_scroll", "Steady Edge Scrolling",
+        "Scrolls the map at the screen's edges by the time that passed, at the speed the original "
+        "had at 30 frames a second. Without it the map moves faster the higher the frame rate "
+        "(twice as fast at 64, more on a fast monitor), in jumps.", 0 },
 };
 
 /* ------------------------------------------------------------------ settings file */
@@ -216,4 +220,29 @@ void adv_tick(int force) {
         rt_log("advanced: %s the game%s\n", want ? "muting" : "unmuting", ok ? "" : " failed");
         muted = want;
     }
+}
+
+/* ------------------------------------------------------------------ steady edge scrolling
+ * The screen's edges (the island view's strips 530..537) scroll the map in 0x51edc0, which
+ * runs on every pass of the game's loop while the mouse is over one. It takes the ms since its
+ * last step (+0x98), at least 45 (0x2d; at most 400, 800 after eight seconds), times 0.75
+ * ([0x57c340]) as the virtual units to scroll. The least of 45 ms suited machines slower than a
+ * pass in 45 ms: at 30 passes a second (the game on a 60 Hz screen) the map moved 45 ms worth
+ * every 33.3 ms, and the faster the passes, the faster it went. Here, at the multiply
+ * (0x51ee9f, the ms at [ESP+8], the real ms in EDI), the edges' ms become the real ones times
+ * 45 / 33.3: the speed of 30 passes a second at any frame rate. The fraction of a unit left
+ * over is carried to the next step. (The same fix as GameRecomp/TropicoRecomp's patch_scroll.c, MIT,
+ * made here from its description; docs/research/comparison.md.) */
+void hook_51ee9f(rt_cpu *cpu) {
+    static uint32_t carry;                        /* thousandths of a unit left over */
+    uint32_t w = cpu->ESI;
+    unsigned id = M16(w + 4);
+    if (id < 530 || id > 537 || !adv_on(ADV_EDGE_SCROLL)) return;
+    int32_t ms = (int32_t)M32(cpu->ESP + 8), real = (int32_t)cpu->EDI;
+    if (ms == 0x2d && real < 0x2d) ms = real < 0 ? 0 : real;   /* the floor of 45 undone */
+    /* the units (ms x 45 / 33.33 x 0.75, in thousandths), whole ones now and the rest later;
+     * the ms written are the fewest the game's x 0.75 and truncation turn into them */
+    uint32_t u = (uint32_t)ms * 1350u * 3u / 4u + carry, k = u / 1000u;
+    carry = u % 1000u;
+    W32(cpu->ESP + 8, (4u * k + 2u) / 3u);
 }

@@ -17,6 +17,16 @@ from the Ghidra export only the layout Ghidra's analysis found: instruction addr
 and fall-throughs, function entries, computed-flow targets, code pointers in data, the entry
 point and the x86 register table, plus the EXE's SHA-256. Remake it after a new Ghidra export.
 
+make_recipe.py then runs `tools/recipe_repair.py`, which checks the recipe against the EXE and fills
+Ghidra's holes (docs/research/comparison.md): instructions it began in the middle of (0x43002d,
+0x4ca44e), switch tables it missed or bounded wrongly, and functions reached only through code
+pointers in the data sections. New instructions are decoded with pypcode until they meet known
+code; a table's size comes from the bounds check before its jump and every entry must be
+relocated. Run on its own output it changes nothing. build.py lifts the recipe's export by
+default, in development too (`--ghidra` lifts the raw Ghidra export), so both builds lift the same
+code. `tools/discovery_stats.py` checks a build's counts against tools/recipe/baseline.json
+(lifted instructions and table targets must not fall, branches into unlifted code must stay 0).
+
 `tools/export_pcode.py RECIPE EXE OUT` makes the export from it with pypcode (Ghidra's SLEIGH
 decoder): bytes, disassembly and raw p-code per instruction. Its output is the same as the
 Ghidra export byte for byte (apart from CRLF line ends): pypcode names five float ops

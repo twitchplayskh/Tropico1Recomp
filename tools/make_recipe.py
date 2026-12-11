@@ -29,3 +29,7 @@ with open(exp) as f, open(out, 'w', newline='\n') as w:
         elif t in 'RFDEJ':
             w.write(line)
 print(f'{out}: {n} instructions, exe sha256 {sha}')
+# Ghidra's holes (instructions begun mid-way, switch tables it did not find) are filled in
+import subprocess
+r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'recipe_repair.py'), out, exe, out])
+sys.exit(r.returncode)

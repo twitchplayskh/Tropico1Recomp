@@ -1,0 +1,14 @@
+{
+ "exe_sha256": "402432c20b0f664a72dba997dff4bdb10eaaa0dc8ae16ab96debfddf18890432",
+ "recipe_instructions": 351843,
+ "recipe_code_bytes": 1156984,
+ "recipe_functions": 3275,
+ "recipe_table_targets": 3699,
+ "recipe_computed_jumps_with_targets": 602,
+ "lifted_instructions": 351177,
+ "lifted_computed_jumps": 602,
+ "lifted_table_targets": 3699,
+ "lifted_functions": 4372,
+ "branches_to_unlifted_code": 0,
+ "computed_jumps_without_targets": 0
+}

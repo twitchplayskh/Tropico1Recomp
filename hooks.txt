@@ -26,3 +26,4 @@
 490a60   # settings book shows its values: the Audio sliders too (audio.c)
 491d14   # settings book registers its handlers: the Audio sliders too (audio.c)
 491280   # settings control changed: the Audio sliders (audio.c)
+51ee9f   # edge scrolling: by the time that passed, not at least 45 ms a pass (advanced.c)

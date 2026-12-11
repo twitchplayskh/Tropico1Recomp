@@ -11,6 +11,7 @@ screen, like the game's own settings. The choices are kept in
 | Mute in Background | `mute_background` | Silences music, sounds, dialogue and videos while another window is in front (Alt+Tab). The original keeps playing them in the background. |
 | Fix Double Tourism Income | `tourism_once` | Hotel rent, and visits to bordellos, casinos, nightclubs and duty-free shops, are paid into the treasury twice in the original, a bug that came with the Paradise Island expansion. With the fix they are paid once, as the finance figures show. |
 | Fix Phantom Goods Piles | `goods_piles` | Each whole unit in a building's input store is drawn as a pile of goods beside it. In the original, the last piles are never removed when a store runs out, so over the years phantom piles heap up beside factories whose input is nearly empty (the game only counts the real amount). With the fix, piles disappear as the goods are used. |
+| Steady Edge Scrolling | `edge_scroll` | With the mouse at the screen's edge the map scrolls by the time that passed, at the speed the original had at 30 frames a second. Without it the map moves faster the higher the frame rate: twice the original's speed at our 64 Hz, more on a fast monitor. |
 
 ## Borderless full screen
 
@@ -61,6 +62,14 @@ now says that full screen is borderless.
   never removed one; with the option on, each pile is removed again.
 - **Full screen by default.** Hook `4390ef` runs right after the configuration is loaded.
   If the overlay has no `TROPICO.CFG`, it clears the windowed flag (cfg `+0x1c`).
+- **Steady Edge Scrolling** (`runtime/advanced.c`, hook `0x51ee9f`). The edge strips (530..537)
+  scroll the map in `0x51edc0` on every pass of the game loop: the ms since the last step, at
+  least 45, times 0.75 (`[0x57c340]`) virtual units. The floor of 45 ms meant one step was
+  always at least 45 ms worth, so the speed grew with the pass rate. Measured at the right
+  edge over 0.6 s (harness `camera`): 1,806 px at 32 Hz, 3,440 px at 64 Hz. The hook gives
+  the edges the real ms times 45 / 33.3 (the speed of 30 passes a second), carrying the
+  fraction of a unit to the next step: 1,570 / 1,567 / 1,554 px at 32 / 64 / 144 Hz. Same fix
+  as GameRecomp/TropicoRecomp's patch_scroll.c (MIT), written here from its description.
 
 ## Researched, not added yet
 

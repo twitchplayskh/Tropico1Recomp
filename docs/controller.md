@@ -165,7 +165,16 @@ engine would let it take a click.
 - **D-pad.** With a panel open (the build panel, edicts, a building's info panel), the first
   press moves the focus into it and later presses move between its controls; A presses the
   focused control and B is Escape. Picking a building (440..449) hands A back to the
-  cursor for placing, and so does any stick movement. With no panel open the D-pad sets the
+  cursor for placing, and so does any stick movement.
+- **Edicts.** The edicts' panel (ids 6200..6299) is part of the island's interface like the
+  build panel (hud_window), not a menu: the island stays usable under it, as with the mouse,
+  so the stick takes the cursor to a person or building (edicts such as Arrest are issued
+  from the person's panel) and A clicks there. A picks an edict; the round window then shows
+  its picture (312, "Click to consult advisor about this edict", shown only when the edict
+  can be issued), and A on the same edict again presses that picture, which opens the
+  advisor's letter that issues it. The picture can also be reached with the D-pad, right of
+  the edicts. Before, the panel was a menu: the cursor was frozen and 312, in the island's
+  window, could not be reached. With no panel open the D-pad sets the
   speed through the game's own keys, as the speed dial's help says: right is plus, left is
   minus, up is Pause. The interface's fixed buttons (minimap, modes, speed dial, the money,
   date and population boxes) are left out of the panel's focus, since they have buttons of

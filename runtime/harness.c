@@ -391,10 +391,14 @@ static void pump_events(void) {
                 }
             hle_unlock();
         }
-        else if (!strcmp(e->cmd, "pad") || !strcmp(e->cmd, "padtap") || !strcmp(e->cmd, "padstick")) {
+        else if (!strcmp(e->cmd, "pad") || !strcmp(e->cmd, "padtap") || !strcmp(e->cmd, "padstick") || !strcmp(e->cmd, "padcursor")) {
             /* the scripted controller (pad.c): pad A+B, pad -, padtap A, padstick lx ly rx ry */
             void pad_harness(const char *cmd, const char *args);
             pad_harness(e->cmd, e->s);
+        }
+        else if (!strcmp(e->cmd, "camera")) {   /* camera: the island view's top left, game pixels (pad.c) */
+            int x, y; int pad_camera(int *, int *);
+            if (pad_camera(&x, &y)) rt_log("harness: camera %d,%d at vtime %u frame %u\n", x, y, now(), g_frames);
         }
         else if (!strcmp(e->cmd, "uidump")) {   /* uidump: every window and control of the engine's UI (pad.c) */
             void pad_ui_dump(void); pad_ui_dump();

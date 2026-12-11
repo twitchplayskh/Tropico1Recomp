@@ -100,59 +100,9 @@ with open(args.export) as f:
             entrypoints.append(int(line.split()[1], 16))
 print(f'{len(insns)} insns, {len(funcs)} funcs', file=sys.stderr)
 
-# ---------------------------------------------------------------- jump tables Ghidra missed
-# `JMP dword ptr [REG*0x4 + TABLE]` with no recovered targets: read the table from the image.
-# The entry count comes from the bounds check `CMP REG,N / JA` just before it when present,
-# otherwise entries are taken while they point at known instructions.
-def _load_image():
-    import struct
-    path = os.path.join(os.environ.get('TROPICO_DIR', r'E:\steam\steamapps\common\Tropico'), 'Tropico.EXE')
-    if not os.path.exists(path): return None
-    d = open(path, 'rb').read()
-    pe = struct.unpack_from('<I', d, 0x3c)[0]
-    nsec, optsz = struct.unpack_from('<H', d, pe + 6)[0], struct.unpack_from('<H', d, pe + 20)[0]
-    base = struct.unpack_from('<I', d, pe + 24 + 28)[0]
-    secs = []; s = pe + 24 + optsz
-    for _ in range(nsec):
-        vsz, va, rsz, rptr = struct.unpack_from('<IIII', d, s + 8); secs.append((base + va, min(vsz, rsz), rptr)); s += 40
-    def rd32(a):
-        for va, n, p in secs:
-            if va <= a and a + 4 <= va + n: return struct.unpack_from('<I', d, p + a - va)[0]
-        return None
-    return rd32
-_rd32 = _load_image()
-if _rd32:
-    _jt_re = re.compile(r'JMP dword ptr \[(\w+)\*0x4 \+ 0x([0-9a-f]+)\]')
-    _prev = {}
-    for _a, _i in insns.items():
-        if _i.fall is not None: _prev[_i.fall] = _a
-    _fixed = 0
-    for _a, _i in list(insns.items()):
-        m = _jt_re.match(_i.text)
-        if not m: continue
-        # Ghidra sometimes recovers only part of a table (one case of a 7-way switch at
-        # 0x4ce2b8): with a bounds check the image table is merged in even then.
-        had = [j for j in _i.jrefs if j in insns]
-        reg, tab = m.group(1), int(m.group(2), 16)
-        bound = None; p = _a
-        for _ in range(8):                      # walk back over the JA / MOV / PUSHes to the CMP
-            p = _prev.get(p)
-            if p is None: break
-            mm = re.match(r'CMP (\w+),0x([0-9a-f]+)$', insns[p].text)
-            if mm and mm.group(1) == reg: bound = int(mm.group(2), 16) + 1; break
-        if had and not bound: continue
-        _i.jrefs = list(had)
-        n = bound or 1024
-        for k in range(n):
-            t = _rd32(tab + 4 * k)
-            if t is None or t not in insns:
-                if bound: print(f'warning: jump table {tab:x} at {_a:x} entry {k} -> {t}', file=sys.stderr)
-                break
-            if t not in _i.jrefs: _i.jrefs.append(t)
-        if len(_i.jrefs) > len(had):
-            _fixed += 1
-            if had: print(f'jump table {tab:x} at {_a:x}: {len(had)} -> {len(_i.jrefs)} targets', file=sys.stderr)
-    print(f'{_fixed} jump tables recovered from the image', file=sys.stderr)
+# Jump tables: the recipe's targets (tools/recipe_repair.py completes Ghidra's from the EXE, each
+# table bounded by the check before its jump and every entry checked against the relocations).
+# A computed jump whose target is not among them leaves the function through rt_dispatch.
 
 overrides = set()
 if args.overrides and os.path.exists(args.overrides):
@@ -752,8 +702,10 @@ if args.only:
 all_missing = set()
 chunks = [[] for _ in range(args.files)]
 stats = collections.Counter()
+covered = set()   # every instruction some lifted function holds (coverage.txt)
 for k, e in enumerate(ents):
     fn = lift_function(e)
+    covered.update(fn.ins_first)
     stats['ops'] += len(fn.flat); stats['kept'] += sum(fn.keep)
     em = Emitter(fn)
     nm = f'lf_{e:x}' if e in overrides else f'f_{e:x}'
@@ -767,6 +719,12 @@ for c, codes in enumerate(chunks):
         f.write('#include "lifted.h"\n\n')
         f.write('\n\n'.join(codes))
         f.write('\n')
+with open(os.path.join(args.outdir, 'tables.txt'), 'w') as f:   # computed jumps: their targets
+    for a in sorted(insns):
+        if insns[a].jrefs and any(op.opc == 'BRANCHIND' for op in insns[a].ops):
+            f.write(f'{a:x} ' + ' '.join(f'{j:x}' for j in sorted(insns[a].jrefs)) + '\n')
+with open(os.path.join(args.outdir, 'coverage.txt'), 'w') as f:
+    f.write(''.join(f'{a:x}\n' for a in sorted(covered)))
 with open(os.path.join(args.outdir, 'lifted_decls.h'), 'w') as f:
     for h in sorted(hooks): f.write(f'void hook_{h:x}(rt_cpu *);\n')
     for e in ents:
