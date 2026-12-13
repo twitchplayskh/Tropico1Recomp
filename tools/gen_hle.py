@@ -2,6 +2,9 @@
 """Generates runtime HLE dispatch: one handler per imported DLL function."""
 import sys
 spec, out = sys.argv[1], sys.argv[2]
+# --port: the port runtime (docs/android.md) has no DLLs to forward to: every import is a
+# hand-written handler (runtime/port/hle_*.c, miles.c, bink.c, and audio.c's Miles wrappers)
+port = '--port' in sys.argv[3:]
 rows = []
 for l in open(spec):
     l = l.split('#')[0].split()
@@ -26,7 +29,7 @@ o.append('uint32_t hle_real[HLE_COUNT];')
 o.append('uint64_t hle_calls[HLE_COUNT];')
 for i, (dll, name, n, f) in enumerate(rows):
     fn = f'hle_{cname(name)}'
-    if 'custom' in f:
+    if 'custom' in f or port:
         o.append(f'void {fn}(void);')
         continue
     params = ', '.join(['uint32_t'] * n) or 'void'

@@ -20,6 +20,8 @@ a machine without Vulkan 1.3 (automatic fallback at DirectDrawCreateEx).
 - The game frame lives in a "screen" image at the game resolution. Present blits it into the
   window with the aspect kept (black bars); `TROPICO_VK_FILTER=nearest|linear` (default:
   nearest for integer scales, linear otherwise), `TROPICO_VK_PRESENT=mailbox|immediate|fifo` (else from the VSync box).
+  The Integer Scaling and Sharpening boxes change the fit and add a CAS pass (`shaders/post.*`);
+  see `scaling.md`.
   Presents happen at the frame pacer's boundary (`vk_frame_boundary`), or at the Blt itself in
   loops without the pacer (loading screens).
 - Fullscreen does not change the display mode: the window covers its monitor. Mouse coordinates

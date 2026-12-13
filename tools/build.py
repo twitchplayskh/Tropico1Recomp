@@ -15,6 +15,9 @@ ap.add_argument('--out', default=None, help='where Tropico_recomp.exe and tropic
 ap.add_argument('--from-recipe', action='store_true',
                 help='make the export from tools/recipe/tropico.recipe and the game\'s own EXE (pypcode); the '
                      'default, and what the user-side build (tools/launcher.py) does')
+ap.add_argument('--lift-only', action='store_true',
+                help='stop after the export and lifting (build/gen): the Android build compiles that itself '
+                     '(tools/build_port.py)')
 ap.add_argument('--ghidra', action='store_true',
                 help='lift the Ghidra export (build/export/tropico.pcode) as it is, without the recipe\'s repairs '
                      '(tools/recipe_repair.py)')
@@ -64,6 +67,9 @@ if a.relift or not os.path.exists(stamp) or os.path.getmtime(stamp) < max(os.pat
     r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'lift.py'), export, gen, '--overrides', ovr, '--hooks', hooks])
     if r.returncode: sys.exit(1)
     print(f'lift {time.time()-t:.0f}s')
+if a.lift_only:
+    print('lifted code ready in build/gen')
+    sys.exit(0)
 
 flags = [a.opt, '-march=native', '-fno-strict-aliasing', '-fwrapv', '-fno-math-errno', '-mfpmath=sse', '-msse2',
          '-g0', '-I', os.path.join(ROOT, 'runtime'), '-I', os.path.join(ROOT, 'third_party'), '-I', gen,

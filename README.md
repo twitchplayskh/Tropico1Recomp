@@ -16,6 +16,9 @@ renderer is replaced by Vulkan. On top of that come:
 - **VSync and even frame pacing**: a VSync box under Resolution (on at first) shows every
   frame for exactly one refresh of your monitor, at its full rate (60, 144, 240 Hz...).
   Unticked, frames are shown as soon as they are drawn. See [docs/vsync.md](docs/vsync.md).
+- **Integer Scaling and Sharpening**: two boxes under VSync. Integer Scaling enlarges the
+  picture only by whole steps, each game pixel a sharp square; Sharpening applies
+  contrast-adaptive sharpening (CAS) to the picture on screen. See [docs/scaling.md](docs/scaling.md).
 - **An Advanced tab** after it with optional fixes, one checkbox each, all off at first so
   the game plays as the original: mute the game while it is in the background, and fix the
   Paradise Island bug that pays hotel rent and bordello, casino and nightclub visits into
@@ -65,6 +68,13 @@ once more (the button says **Build & Play** until it is), and your saves and set
 | F6 / F7 | previous / next resolution |
 | F4 | windowed / full screen |
 
+### On Android (in progress)
+
+The launcher's **Android** button builds an APK of the game for ARM64 phones (Android 10 or
+newer, Vulkan 1.3) from the same `Tropico.EXE`, installs it over USB and copies the game files
+to the phone. It plays in hardware 3D with touch controls, with the game's sound, music and
+videos. It needs the Android SDK and NDK and a JDK on the PC. See [docs/android.md](docs/android.md).
+
 ## How it works
 
 1. **Recipe** (`tools/recipe/tropico.recipe`): the addresses of every function, instruction
@@ -86,7 +96,7 @@ once more (the button says **Build & Play** until it is), and your saves and set
 More in `docs/`: `ui_size.md` (interface size, widescreen, resolutions, settings page),
 `release.md` (the user-side build and the release package), `vulkan_plan.md` (the renderer),
 `audio.md` (the Audio tab), `advanced.md` (the Advanced tab and borderless full screen),
-`vsync.md` (VSync and frame pacing).
+`vsync.md` (VSync and frame pacing), `scaling.md` (Integer Scaling and Sharpening).
 
 ## Building from source
 
@@ -123,13 +133,16 @@ and refuses the folder if any copied file holds a piece of the game's code or da
 samples of every section of `Tropico.EXE`).
 
 To publish an update: raise `VERSION` in `tools/launcher.py`, make the release zip with that
-version in its name (`Tropico1Recomp-1.5.0-win.zip`), and publish a GitHub release tagged with
-the version (`1.5.0`) with the zip attached. Launchers of older versions offer it on their
+version in its name (`Tropico1Recomp-1.6.0-win.zip`), and publish a GitHub release tagged with
+the version (`1.6.0`) with the zip attached. Launchers of older versions offer it on their
 next start.
 
 ## Third-party code
 
 - `third_party/vulkan`, `third_party/vk_video`: Vulkan headers (Apache License 2.0 / MIT).
+- `third_party/ffmpeg_bink`: FFmpeg's Bink video and audio decoders (LGPL 2.1 or later), for the
+  Android build's videos.
+- `third_party/minimp3`: MP3 decoder (CC0), for the Android build's sound.
 - The release zip also bundles Python 3.13 (PSF License), Tcl/Tk 8.6, pypcode (Apache 2.0)
   and llvm-mingw (LLVM: Apache 2.0 with LLVM exception; mingw-w64 and others); its
   `NOTICES.txt` lists where each licence text is.

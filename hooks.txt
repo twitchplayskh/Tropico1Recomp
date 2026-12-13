@@ -28,3 +28,6 @@
 491280   # settings control changed: the Audio sliders (audio.c)
 51ee9f   # edge scrolling: by the time that passed, not at least 45 ms a pass (advanced.c)
 52d0d8   # paint handler epilogue: EndPaint and the paint flag when the early jump skipped them (window.c)
+4e8210   # window draw: a control is about to draw; before the island view the render target is marked (vk_ddraw.c, pinch zoom)
+4e8217   # window draw: a control has drawn; after the island view its picture is kept for the pinch zoom (vk_ddraw.c)
+503760   # text entry starts: the text box's text, for the phone's keyboard (advanced.c, port/touch.c)

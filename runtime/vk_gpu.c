@@ -11,20 +11,29 @@
  *    into the window with the aspect kept (black bars), so any resolution works anywhere
  * vulkan-1.dll is loaded at run time (VK_NO_PROTOTYPES), nothing links against it. */
 #define VK_NO_PROTOTYPES
+#ifndef RT_PORT
 #define VK_USE_PLATFORM_WIN32_KHR
+#endif
 #include <vulkan/vulkan.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "runtime.h"
 #include "vsync.h"
 #include "vk.h"
 #include "vk_spv.h"
 
+#ifdef RT_PORT
+#include "port/plat.h"                /* the window surface comes from the platform layer */
+#define VK_SURF_FN(X)
+#else
+#define VK_SURF_FN(X) X(vkCreateWin32SurfaceKHR)
+#endif
 #define VK_FNS(X) \
     X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceQueueFamilyProperties) \
     X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceFeatures2) X(vkCreateDevice) X(vkGetDeviceProcAddr) \
-    X(vkCreateWin32SurfaceKHR) X(vkDestroySurfaceKHR) X(vkGetPhysicalDeviceSurfaceSupportKHR) \
+    VK_SURF_FN(X) X(vkDestroySurfaceKHR) X(vkGetPhysicalDeviceSurfaceSupportKHR) \
     X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR) \
     X(vkGetPhysicalDeviceSurfacePresentModesKHR) X(vkCreateDebugUtilsMessengerEXT) \
     X(vkGetDeviceQueue) X(vkDeviceWaitIdle) X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) \
@@ -46,7 +55,7 @@ VK_FNS(DECL)
 static PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr;
 static PFN_vkCreateInstance vkCreateInstance;
 
-void ps_set_fit(int game_w, int game_h, int client_w, int client_h);
+void ps_set_fit_rect(int game_w, int game_h, int client_w, int client_h, int x, int y, int w, int h);
 
 #define CK(x) do { VkResult r_ = (x); if (r_ < 0) rt_fatal("vulkan: %s failed (%d)", #x, (int)r_); } while (0)
 
@@ -61,7 +70,8 @@ static VkDescriptorSetLayout dsl;
 static VkDescriptorPool dpool;
 static VkDescriptorSet dset;
 static VkPipelineLayout playout;
-static VkShaderModule vs_mod, fs_mod;
+static VkShaderModule vs_mod, fs_mod, post_vs, post_fs, zoom_fs, restore_fs;
+static VkPipeline post_pipe;
 static VkSampler samplers[4];
 static HWND hwnd;
 
@@ -157,10 +167,12 @@ static int slot_free[4096], nslot_free; static uint64_t slot_serial[4096]; stati
 struct vkg_image {
     VkImage img; VkDeviceMemory mem; VkImageView view;
     int kind, w, h, slot;
+    int pslot;                            /* a render target's texture slot for the present's sharpening */
     uint32_t poff; int pcls;              /* piece of the image pool, or pcls -1: own memory */
     VkImageLayout layout;
 };
 static vkg_image *screen, *cur_rt;
+static uint32_t present_serial;                    /* presents so far */
 static VkPipeline cur_pipe;
 static int cur_cull = -1, cur_topo = -1;
 static RECT cur_scissor;
@@ -300,9 +312,26 @@ static int clip_rect(RECT *r, int w, int h) {
     return r->right > r->left && r->bottom > r->top;
 }
 
+/* a free texture slot showing `view` (a slot freed by a frame still in flight is not reused) */
+static int slot_new(VkImageView view) {
+    int s = -1;
+    for (int pass = 0; s < 0 && pass < 2; pass++) {
+        for (int i = 0; i < nslot_free; i++)
+            if (slot_serial[slot_free[i]] <= done_serial) { s = slot_free[i]; slot_free[i] = slot_free[--nslot_free]; break; }
+        if (s < 0 && slot_next < 4096) s = slot_next++;
+        if (s < 0) { flush_wait(); wait_frame(&fr[fi]); }    /* freed slots still in flight */
+    }
+    if (s < 0) rt_fatal("vk: more than 4096 live textures");
+    VkDescriptorImageInfo ii = { VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkWriteDescriptorSet w = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, dset, 0, (uint32_t)s, 1,
+                               VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &ii, NULL, NULL };
+    vkUpdateDescriptorSets(dev, 1, &w, 0, NULL);
+    return s;
+}
+
 vkg_image *vkg_image_new(int kind, int w, int h) {
     vkg_image *im = calloc(1, sizeof *im);
-    im->kind = kind; im->w = w; im->h = h; im->slot = -1;
+    im->kind = kind; im->w = w; im->h = h; im->slot = -1; im->pslot = -1;
     VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     if (kind != VKG_TEX) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     VkImageCreateInfo ci = { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, VK_FORMAT_B8G8R8A8_UNORM,
@@ -324,19 +353,7 @@ vkg_image *vkg_image_new(int kind, int w, int h) {
     vkCmdClearColorImage(cmd(), im->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &rr);
     if (kind == VKG_TEX) {
         barrier(im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        int s = -1;
-        for (int pass = 0; s < 0 && pass < 2; pass++) {
-            for (int i = 0; i < nslot_free; i++)
-                if (slot_serial[slot_free[i]] <= done_serial) { s = slot_free[i]; slot_free[i] = slot_free[--nslot_free]; break; }
-            if (s < 0 && slot_next < 4096) s = slot_next++;
-            if (s < 0) { flush_wait(); wait_frame(&fr[fi]); }    /* freed slots still in flight */
-        }
-        if (s < 0) rt_fatal("vk: more than 4096 live textures");
-        im->slot = s;
-        VkDescriptorImageInfo ii = { VK_NULL_HANDLE, im->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        VkWriteDescriptorSet w = { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, dset, 0, (uint32_t)s, 1,
-                                   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &ii, NULL, NULL };
-        vkUpdateDescriptorSets(dev, 1, &w, 0, NULL);
+        im->slot = slot_new(im->view);
     }
     return im;
 }
@@ -347,6 +364,7 @@ void vkg_image_free(vkg_image *im) {
     if (ndead == cap_dead) { cap_dead = cap_dead ? cap_dead * 2 : 256; dead = realloc(dead, cap_dead * sizeof *dead); }
     dead[ndead++] = (dead_t){ im->img, im->view, im->mem, im->slot, s, im->poff, im->pcls };
     if (im->slot >= 0) { slot_serial[im->slot] = s; slot_free[nslot_free++] = im->slot; }
+    if (im->pslot >= 0) { slot_serial[im->pslot] = s; slot_free[nslot_free++] = im->pslot; }
     free(im);
 }
 int vkg_image_slot(const vkg_image *im) { return im ? im->slot : -1; }
@@ -557,15 +575,24 @@ void vkg_set_window(HWND h) {
 static int make_swapchain(void) {
     if (!hwnd) return 0;
     if (!surface) {
+#ifdef RT_PORT
+        surface = (VkSurfaceKHR)plat_vk_surface((void *)inst);
+        if (!surface) return 0;                                    /* no window yet (Android: paused) */
+#else
         VkWin32SurfaceCreateInfoKHR si = { VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, NULL, 0, GetModuleHandleA(NULL), hwnd };
         VkResult sr = vkCreateWin32SurfaceKHR(inst, &si, NULL, &surface);
         if (sr < 0) { surface = VK_NULL_HANDLE; present_failed("vkCreateWin32SurfaceKHR", sr); return 0; }
+#endif
         VkBool32 ok = 0; vkGetPhysicalDeviceSurfaceSupportKHR(phys, qfam, surface, &ok);
         if (!ok) rt_fatal("vk: the graphics queue cannot present to this window");
         uint32_t n = 0; vkGetPhysicalDeviceSurfaceFormatsKHR(phys, surface, &n, NULL);
         VkSurfaceFormatKHR fm[64]; if (n > 64) n = 64;
         vkGetPhysicalDeviceSurfaceFormatsKHR(phys, surface, &n, fm);
+        /* B8G8R8A8 as the game image (blits copy it as it is); else R8G8B8A8 (phones: blits swap
+         * the channels); an sRGB format only when nothing else (blits would brighten it) */
         sc_fmt = fm[0].format;
+        for (uint32_t i = 0; i < n; i++)
+            if (fm[i].format == VK_FORMAT_R8G8B8A8_UNORM && fm[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) sc_fmt = fm[i].format;
         for (uint32_t i = 0; i < n; i++)
             if (fm[i].format == VK_FORMAT_B8G8R8A8_UNORM && fm[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) sc_fmt = fm[i].format;
         sc_npm = 16;
@@ -591,6 +618,22 @@ static int make_swapchain(void) {
     VkExtent2D ext = caps.currentExtent;
     if (ext.width == 0xffffffffu) { RECT r; GetClientRect(hwnd, &r); ext.width = r.right; ext.height = r.bottom; }
     if (!ext.width || !ext.height) return 0;                      /* minimised */
+    VkSurfaceTransformFlagBitsKHR xf = caps.currentTransform;
+#ifdef RT_PORT
+    /* a phone's panel is natively portrait, and what the surface reports for it depends on the
+     * device. The image is made at the window's own size (as the app sees it: landscape, the size
+     * the game runs at and touches come in) without a turn, and the compositor turns it. */
+    {
+        void plat_window_size(int *w, int *h);
+        int pw = 0, ph = 0;
+        plat_window_size(&pw, &ph);
+        if (pw > 0 && ph > 0) { ext.width = (uint32_t)pw; ext.height = (uint32_t)ph; }
+    }
+    if (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) xf = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    static int told;
+    if (!told++) rt_log("vk: surface %ux%u, transform %#x; image %ux%u\n", caps.currentExtent.width, caps.currentExtent.height,
+                        (unsigned)caps.currentTransform, ext.width, ext.height);
+#endif
     uint32_t count = caps.minImageCount + 1;
     if (caps.maxImageCount && count > caps.maxImageCount) count = caps.maxImageCount;
     VkCompositeAlphaFlagBitsKHR ca = (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
@@ -598,7 +641,7 @@ static int make_swapchain(void) {
     VkSwapchainKHR old = swapchain;
     VkSwapchainCreateInfoKHR ci = { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, NULL, 0, surface, count, sc_fmt,
         VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, ext, 1, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-        VK_SHARING_MODE_EXCLUSIVE, 0, NULL, caps.currentTransform, ca, sc_mode, VK_TRUE, old };
+        VK_SHARING_MODE_EXCLUSIVE, 0, NULL, xf, ca, sc_mode, VK_TRUE, old };
     if (old) { flush_wait(); vkDeviceWaitIdle(dev); }
     VkSwapchainKHR made = VK_NULL_HANDLE;
     VkResult r = vkCreateSwapchainKHR(dev, &ci, NULL, &made);
@@ -724,7 +767,178 @@ static void overlay_cpu(uint8_t *p, int W, int H) {
             }
 }
 
+/* The Sharpening box: `src` scaled to a dw x dh image with contrast-adaptive sharpening
+ * (shaders/post.frag), nearest (Integer Scaling) or smooth. Returns that image, or NULL. */
+static vkg_image *post_img;
+static VkPipeline post_pipeline(VkShaderModule fs);
+static vkg_image *post_run(VkPipeline pipe, vkg_image *src, int dw, int dh, int nearest);
+static vkg_image *sharpen_pass(vkg_image *src, int dw, int dh, int nearest) {
+    if (!post_pipe) {
+        post_pipe = post_pipeline(post_fs);
+        if (!post_pipe) { rt_log("vk: no sharpening pipeline\n"); return NULL; }
+    }
+    return post_run(post_pipe, src, dw, dh, nearest);
+}
+/* a full-target pass with post.vert and a fragment shader of the present's */
+static VkPipeline post_pipeline(VkShaderModule fs) {
+    VkPipeline pipe = VK_NULL_HANDLE;
+    {
+        VkPipelineShaderStageCreateInfo st[2] = {
+            { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_VERTEX_BIT, post_vs, "main", NULL },
+            { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", NULL } };
+        VkPipelineVertexInputStateCreateInfo vi = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+        VkPipelineInputAssemblyStateCreateInfo ia = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, NULL, 0,
+            VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_FALSE };
+        VkPipelineViewportStateCreateInfo vps = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, NULL, 0, 1, NULL, 1, NULL };
+        VkPipelineRasterizationStateCreateInfo rs = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, NULL, 0, VK_FALSE, VK_FALSE,
+            VK_POLYGON_MODE_FILL, VK_CULL_MODE_NONE, VK_FRONT_FACE_CLOCKWISE, VK_FALSE, 0, 0, 0, 1.0f };
+        VkPipelineMultisampleStateCreateInfo ms = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, NULL, 0, VK_SAMPLE_COUNT_1_BIT };
+        VkPipelineColorBlendAttachmentState ba = { VK_FALSE, 0, 0, 0, 0, 0, 0, 0xf };
+        VkPipelineColorBlendStateCreateInfo cbs = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, VK_FALSE, 0, 1, &ba };
+        VkDynamicState dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+        VkPipelineDynamicStateCreateInfo ds = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, dyn };
+        VkFormat fmt = VK_FORMAT_B8G8R8A8_UNORM;
+        VkPipelineRenderingCreateInfo rci = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, NULL, 0, 1, &fmt };
+        VkGraphicsPipelineCreateInfo pci = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, &rci, 0, 2, st, &vi, &ia, NULL, &vps, &rs, &ms,
+            NULL, &cbs, &ds, playout, VK_NULL_HANDLE, 0, VK_NULL_HANDLE, -1 };
+        if (vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &pci, NULL, &pipe) != VK_SUCCESS) pipe = VK_NULL_HANDLE;
+    }
+    return pipe;
+}
+static vkg_image *post_run(VkPipeline pipe, vkg_image *src, int dw, int dh, int nearest) {
+    if (post_img && (post_img->w != dw || post_img->h != dh)) { vkg_image_free(post_img); post_img = NULL; }
+    if (!post_img) post_img = vkg_image_new(VKG_RT, dw, dh);
+    if (src->pslot < 0) src->pslot = slot_new(src->view);
+    static float sharp = -1;
+    if (sharp < 0) { const char *e = getenv("TROPICO_SHARPEN"); sharp = e && *e ? (float)atof(e) : 0.5f; }
+    end_rendering();
+    barrier(src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    begin_rendering(post_img);
+    VkCommandBuffer cb = cmd();
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    VkRect2D sc = { { 0, 0 }, { (uint32_t)dw, (uint32_t)dh } };
+    vkCmdSetScissor(cb, 0, 1, &sc);
+    struct { uint32_t src, flags; float src_size[2], dst_size[2], sharpness; } pc =
+        { (uint32_t)src->pslot, nearest ? 1u : 0u, { (float)src->w, (float)src->h }, { (float)dw, (float)dh }, sharp };
+    vkCmdPushConstants(cb, playout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    end_rendering();
+    /* the Direct3D path sets its own pipeline and state again */
+    cur_pipe = VK_NULL_HANDLE; cur_cull = cur_topo = -1; pc_valid = 0; memset(&cur_scissor, 0xff, sizeof cur_scissor);
+    return post_img;
+}
+
+/* The island without the interface: the render target copied when the island view has drawn
+ * (vkg_world_cut, a hook in the window's control loop), while wanted (the port's pinch zoom
+ * scales this and keeps the interface where it is) */
+static vkg_image *world_img;
+static uint32_t world_serial;                      /* the present count when it was copied */
+int vkg_world_wanted;
+static VkPipeline zoom_pipe;
+static vkg_image *zoom_img;
+static vkg_image *zoom_pass(vkg_image *full, vkg_image *world, int dw, int dh, float px, float py, float scale,
+                            const int (*rects)[4], int nrects) {
+    if (!zoom_pipe) {
+        zoom_pipe = post_pipeline(zoom_fs);
+        if (!zoom_pipe) { static int told; if (!told++) rt_log("vk: no zoom pipeline\n"); return NULL; }
+    }
+    if (zoom_img && (zoom_img->w != dw || zoom_img->h != dh)) { vkg_image_free(zoom_img); zoom_img = NULL; }
+    if (!zoom_img) zoom_img = vkg_image_new(VKG_RT, dw, dh);
+    if (!zoom_img) return NULL;
+    if (full->pslot < 0) full->pslot = slot_new(full->view);
+    if (world->pslot < 0) world->pslot = slot_new(world->view);
+    end_rendering();
+    barrier(full, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    barrier(world, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    begin_rendering(zoom_img);
+    VkCommandBuffer cb = cmd();
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, zoom_pipe);
+    VkRect2D sc = { { 0, 0 }, { (uint32_t)dw, (uint32_t)dh } };
+    vkCmdSetScissor(cb, 0, 1, &sc);
+    /* the shader's layout: rects (vec4) start 16-aligned, at 48 */
+    struct { uint32_t full, world; float src_size[2], dst_size[2], pivot[2], scale; uint32_t nrect, pad[2]; float rects[4][4]; } pc =
+        { (uint32_t)full->pslot, (uint32_t)world->pslot, { (float)full->w, (float)full->h }, { (float)dw, (float)dh }, { px, py }, scale, 0, { 0, 0 }, { { 0 } } };
+    for (int i = 0; i < nrects && pc.nrect < 4; i++, pc.nrect++)
+        for (int k = 0; k < 4; k++) pc.rects[pc.nrect][k] = (float)rects[i][k];
+    vkCmdPushConstants(cb, playout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    end_rendering();
+    cur_pipe = VK_NULL_HANDLE; cur_cull = cur_topo = -1; pc_valid = 0; memset(&cur_scissor, 0xff, sizeof cur_scissor);
+    return zoom_img;
+}
+/* Before the island view draws: the render target kept, then filled with the marker colour
+ * (shaders: not a colour the game's 16-bit pictures make), so what the island drew is known */
+static vkg_image *world_bak;
+static VkPipeline restore_pipe;
+static int world_pre;
+static int fit_image(vkg_image **im, const vkg_image *like) {
+    if (*im && ((*im)->w != like->w || (*im)->h != like->h)) { vkg_image_free(*im); *im = NULL; }
+    if (!*im) *im = vkg_image_new(VKG_RT, like->w, like->h);
+    return *im != NULL;
+}
+void vkg_world_pre(vkg_image *rt) {
+    world_pre = 0;
+    if (!vkg_world_wanted || !rt || !fit_image(&world_bak, rt) || !fit_image(&world_img, rt)) return;
+    if (!restore_pipe) { restore_pipe = post_pipeline(restore_fs); if (!restore_pipe) return; }
+    vkg_copy(rt, NULL, world_bak, 0, 0);
+    vkg_fill(rt, NULL, 0xFF01FE03u);
+    world_pre = 1;
+}
+/* After it: the island's picture copied, and the render target given back what the island did
+ * not cover */
+void vkg_world_cut(vkg_image *rt) {
+    if (!world_pre || !rt || !world_img || world_img->w != rt->w || world_img->h != rt->h) { world_pre = 0; return; }
+    world_pre = 0;
+    vkg_copy(rt, NULL, world_img, 0, 0);
+    if (world_img->pslot < 0) world_img->pslot = slot_new(world_img->view);
+    if (world_bak->pslot < 0) world_bak->pslot = slot_new(world_bak->view);
+    end_rendering();
+    barrier(world_img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    barrier(world_bak, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    begin_rendering(rt);
+    VkCommandBuffer cb = cmd();
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, restore_pipe);
+    VkRect2D sc = { { 0, 0 }, { (uint32_t)rt->w, (uint32_t)rt->h } };
+    vkCmdSetScissor(cb, 0, 1, &sc);
+    struct { uint32_t world, before; float size[2]; } pc = { (uint32_t)world_img->pslot, (uint32_t)world_bak->pslot, { (float)rt->w, (float)rt->h } };
+    vkCmdPushConstants(cb, playout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, &pc);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    end_rendering();
+    cur_pipe = VK_NULL_HANDLE; cur_cull = cur_topo = -1; pc_valid = 0; memset(&cur_scissor, 0xff, sizeof cur_scissor);
+    world_serial = present_serial;
+}
+int vkg_read_world(uint8_t **out, int *w, int *h);
+
+#ifdef RT_PORT
+/* touch.c: the picture scaled about a point and moved up (pinch zoom, the keyboard), with the
+ * interface's rectangles (game pixels) moved but not scaled; and frames not to show */
+int touch_view(float *s, float *mx, float *my, float *ty, const int (**rects)[4], int *nrects);
+int touch_present_hold(void);
+#endif
+/* a blit of source pixels [s0,s1) to window pixels [d0,d1), the destination clipped to the image */
+static void blit_part(VkCommandBuffer cb, VkImage src, VkImage dst, int cw, int ch, float sx0, float sy0, float sx1, float sy1,
+                      float dx0, float dy0, float dx1, float dy1, int linear) {
+    if (dx1 <= dx0 || dy1 <= dy0 || sx1 <= sx0 || sy1 <= sy0) return;
+    float kx = (sx1 - sx0) / (dx1 - dx0), ky = (sy1 - sy0) / (dy1 - dy0);
+    if (dx0 < 0) { sx0 -= dx0 * kx; dx0 = 0; }
+    if (dy0 < 0) { sy0 -= dy0 * ky; dy0 = 0; }
+    if (dx1 > cw) { sx1 -= (dx1 - cw) * kx; dx1 = (float)cw; }
+    if (dy1 > ch) { sy1 -= (dy1 - ch) * ky; dy1 = (float)ch; }
+    int a0 = (int)lrintf(sx0), b0 = (int)lrintf(sy0), a1 = (int)lrintf(sx1), b1 = (int)lrintf(sy1);
+    int c0 = (int)lrintf(dx0), e0 = (int)lrintf(dy0), c1 = (int)lrintf(dx1), e1 = (int)lrintf(dy1);
+    if (a1 <= a0 || b1 <= b0 || c1 <= c0 || e1 <= e0) return;
+    VkImageBlit b = { { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { { a0, b0, 0 }, { a1, b1, 1 } },
+                      { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { { c0, e0, 0 }, { c1, e1, 1 } } };
+    vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
+                   linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+}
+
 void vkg_present(void) {
+    present_serial++;
+#ifdef RT_PORT
+    /* the platform's window went away or was replaced (Android: app in the background) */
+    if (plat_surface_lost()) { if (surface) { flush_wait(); vkDeviceWaitIdle(dev); drop_surface(); } plat_surface_ack(); }
+#endif
     if (!screen) return;
     if (!swapchain || sc_stale) {
         RECT r; GetClientRect(hwnd, &r);
@@ -736,6 +950,9 @@ void vkg_present(void) {
             if (!make_swapchain()) return;
         }
     }
+#ifdef RT_PORT
+    if (touch_present_hold()) { if (recording) submit(VK_NULL_HANDLE, VK_NULL_HANDLE); return; }
+#endif
     begin_cmd();
     vkg_image *shown = overlay_compose();
     end_rendering();
@@ -765,35 +982,90 @@ void vkg_present(void) {
     }
     if (r == VK_TIMEOUT || r == VK_NOT_READY) { if (recording) submit(VK_NULL_HANDLE, VK_NULL_HANDLE); return; }
     if (r < 0) { present_failed("vkAcquireNextImageKHR", r); if (recording) submit(VK_NULL_HANDLE, VK_NULL_HANDLE); return; }
+#ifndef RT_PORT
     if (r == VK_SUBOPTIMAL_KHR) sc_stale = 1;
+#endif   /* the port: Android says suboptimal for every unturned image (above); only out of date counts */
 
     /* the largest rectangle with the game image's aspect, centred */
     int cw = (int)sc_ext.width, ch = (int)sc_ext.height, gw = screen->w, gh = screen->h;
     int dw = cw, dh = (int)((int64_t)cw * gh / gw);
     if (dh > ch) { dh = ch; dw = (int)((int64_t)ch * gw / gh); }
+    /* Integer Scaling: the largest whole multiple of the game image that fits, nearest pixels
+     * (a game image larger than the window is scaled down as before) */
+    int int_scale = video_int_scale(), k = 0;
+    if (int_scale) {
+        k = cw / gw < ch / gh ? cw / gw : ch / gh;
+        if (k >= 1) { dw = gw * k; dh = gh * k; }
+    }
     int fx = (cw - dw) / 2, fy = (ch - dh) / 2;
-    static int last_cw, last_ch, last_gw, last_gh;
-    if (cw != last_cw || ch != last_ch || gw != last_gw || gh != last_gh) {
-        last_cw = cw; last_ch = ch; last_gw = gw; last_gh = gh;
-        ps_set_fit(gw, gh, cw, ch);
-        rt_log("vk: %dx%d shown at (%d,%d) %dx%d in %dx%d\n", gw, gh, fx, fy, dw, dh, cw, ch);
+    ps_set_fit_rect(gw, gh, cw, ch, fx, fy, dw, dh);   /* for the mouse, each frame (a mode set recomputes it) */
+    static int last_cw, last_ch, last_gw, last_gh, last_dw;
+    if (cw != last_cw || ch != last_ch || gw != last_gw || gh != last_gh || dw != last_dw) {
+        last_cw = cw; last_ch = ch; last_gw = gw; last_gh = gh; last_dw = dw;
+        rt_log("vk: %dx%d shown at (%d,%d) %dx%d in %dx%d%s\n", gw, gh, fx, fy, dw, dh, cw, ch,
+               int_scale && k >= 1 ? " (integer scaling)" : "");
     }
     static int filter = -1;
     if (filter < 0) { const char *e = getenv("TROPICO_VK_FILTER"); filter = e && !strcmp(e, "nearest") ? 0 : e && !strcmp(e, "linear") ? 1 : 2; }
     int linear = filter == 1 || (filter == 2 && (dw % gw || dh % gh));
+    if (int_scale && k >= 1) linear = 0;
+    /* the pinch zoom (port): the island copy scaled under the interface, made at the shown size */
+    vkg_image *zoomed = NULL;
+#ifdef RT_PORT
+    {
+        float s, mx, my, ty; const int (*r)[4]; int nr;
+        if (touch_view(&s, &mx, &my, &ty, &r, &nr) && (s > 1.001f || s < 0.999f) && world_img &&
+            world_serial + 1 == present_serial && world_img->w == gw && world_img->h == gh)
+            zoomed = zoom_pass(shown, world_img, dw, dh, (mx - fx) * gw / dw, (my - fy) * gh / dh, s, r, nr);
+    }
+#endif
+    /* Sharpening: the scaled, sharpened image is made first and copied 1:1 */
+    vkg_image *sharp = zoomed ? zoomed : video_sharpen() ? sharpen_pass(shown, dw, dh, !linear) : NULL;
+    int bw = sharp ? dw : gw, bh = sharp ? dh : gh;
+    if (sharp) { shown = sharp; linear = 0; }
 
+    float vsc = 1, vmx = 0, vmy = 0, vty = 0; const int (*hr)[4] = NULL; int nhr = 0, viewx = 0;
+#ifdef RT_PORT
+    viewx = zoomed ? 0 : touch_view(&vsc, &vmx, &vmy, &vty, &hr, &nhr);
+    if (viewx && (vsc > 1.001f || vsc < 0.999f)) linear = 1;
+#endif
     VkCommandBuffer cb = cmd();
     raw_barrier(sc_img[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    if (dw != cw || dh != ch) {
+    if (dw != cw || dh != ch || viewx) {
         VkClearColorValue black = { { 0, 0, 0, 1 } };
         VkImageSubresourceRange rr = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
         vkCmdClearColorImage(cb, sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &rr);
     }
     barrier(shown, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    VkImageBlit b = { { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { { 0, 0, 0 }, { gw, gh, 1 } },
-                      { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { { fx, fy, 0 }, { fx + dw, fy + dh, 1 } } };
-    vkCmdBlitImage(cb, shown->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
-                   linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+    if (!viewx) {
+        VkImageBlit b = { { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { { 0, 0, 0 }, { bw, bh, 1 } },
+                          { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, { { fx, fy, 0 }, { fx + dw, fy + dh, 1 } } };
+        vkCmdBlitImage(cb, shown->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sc_img[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
+                       linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+    } else {
+        /* window q -> m + (q - m) * s + (0, ty): the part of the image that lands in its own
+         * rectangle, then the interface's rectangles unscaled over it */
+        float ix0 = vmx + (fx - vmx) / vsc, iy0 = vmy + (fy - vty - vmy) / vsc;
+        float ix1 = vmx + (fx + dw - vmx) / vsc, iy1 = vmy + (fy + dh - vty - vmy) / vsc;
+        if (ix0 < fx) ix0 = (float)fx;
+        if (iy0 < fy) iy0 = (float)fy;
+        if (ix1 > fx + dw) ix1 = (float)(fx + dw);
+        if (iy1 > fy + dh) iy1 = (float)(fy + dh);
+        float ux = (float)bw / dw, uy = (float)bh / dh;
+        blit_part(cb, shown->img, sc_img[idx], cw, ch, (ix0 - fx) * ux, (iy0 - fy) * uy, (ix1 - fx) * ux, (iy1 - fy) * uy,
+                  vmx + (ix0 - vmx) * vsc, vmy + (iy0 - vmy) * vsc + vty, vmx + (ix1 - vmx) * vsc, vmy + (iy1 - vmy) * vsc + vty, linear);
+        for (int i = 0; i < nhr; i++) {
+            float gx0 = (float)hr[i][0], gy0 = (float)hr[i][1], gx1 = gx0 + hr[i][2], gy1 = gy0 + hr[i][3];
+            if (gx0 < 0) gx0 = 0;
+            if (gy0 < 0) gy0 = 0;
+            if (gx1 > gw) gx1 = (float)gw;
+            if (gy1 > gh) gy1 = (float)gh;
+            if (gx1 <= gx0 || gy1 <= gy0) continue;
+            float wx0 = fx + gx0 * dw / gw, wy0 = fy + gy0 * dh / gh, wx1 = fx + gx1 * dw / gw, wy1 = fy + gy1 * dh / gh;
+            blit_part(cb, shown->img, sc_img[idx], cw, ch, (wx0 - fx) * ux, (wy0 - fy) * uy, (wx1 - fx) * ux, (wy1 - fy) * uy,
+                      wx0, wy0 + vty, wx1, wy1 + vty, linear && (dw % gw || dh % gh));
+        }
+    }
     if (novl || ocur.px) {
         /* blit then copy to the same image: the copies wait for the blit's writes */
         VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT };
@@ -842,11 +1114,22 @@ void vkg_present(void) {
     submit(f->acquire, sc_done[idx]);
     VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &sc_done[idx], 1, &swapchain, &idx, NULL };
     r = vkQueuePresentKHR(queue, &pi);
+#ifdef RT_PORT
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) sc_stale = 1;
+#else
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) sc_stale = 1;
+#endif
     else if (r < 0) present_failed("vkQueuePresentKHR", r);
     screen_dirty = 0;
 }
 
+int vkg_read_world(uint8_t **out, int *w, int *h) {
+    if (!world_img) return 0;
+    vkg_image *s = screen; screen = world_img;
+    int r = vkg_read_screen(out, w, h);
+    screen = s;
+    return r;
+}
 int vkg_read_screen(uint8_t **out, int *w, int *h) {
     if (!screen) return 0;
     int W = screen->w, H = screen->h;
@@ -874,14 +1157,23 @@ static VkBool32 VKAPI_PTR debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, V
 
 int vkg_init(void) {
     if (dev) return 1;
+#ifdef RT_PORT
+    vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)plat_vk_loader();
+    if (!vkGetInstanceProcAddr) { rt_log("vk: no Vulkan loader\n"); return 0; }
+#else
     HMODULE lib = LoadLibraryA("vulkan-1.dll");
     if (!lib) { rt_log("vk: vulkan-1.dll not found\n"); return 0; }
     vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)(void *)GetProcAddress(lib, "vkGetInstanceProcAddr");
+#endif
     vkCreateInstance = (PFN_vkCreateInstance)(void *)vkGetInstanceProcAddr(NULL, "vkCreateInstance");
     if (!vkCreateInstance) return 0;
     const char *val = getenv("TROPICO_VK_VALIDATE");
     int validate = val && *val == '1';
+#ifdef RT_PORT
+    const char *exts[3] = { VK_KHR_SURFACE_EXTENSION_NAME, plat_vk_surface_ext(), VK_EXT_DEBUG_UTILS_EXTENSION_NAME };
+#else
     const char *exts[3] = { VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_EXTENSION_NAME };
+#endif
     const char *layer = "VK_LAYER_KHRONOS_validation";
     VkApplicationInfo app = { VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "Tropico", 1, "tropico-recomp", 1, VK_API_VERSION_1_3 };
     VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, validate ? 1 : 0, &layer, validate ? 3 : 2, exts };
@@ -973,13 +1265,21 @@ int vkg_init(void) {
     CK(vkCreateDescriptorPool(dev, &dpi, NULL, &dpool));
     VkDescriptorSetAllocateInfo dai = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, dpool, 1, &dsl };
     CK(vkAllocateDescriptorSets(dev, &dai, &dset));
-    VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 40 };
+    VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 128 };
     VkPipelineLayoutCreateInfo pli = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &dsl, 1, &pcr };
     CK(vkCreatePipelineLayout(dev, &pli, NULL, &playout));
     VkShaderModuleCreateInfo smi = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof spv_d3d7_vert, spv_d3d7_vert };
     CK(vkCreateShaderModule(dev, &smi, NULL, &vs_mod));
     smi.codeSize = sizeof spv_d3d7_frag; smi.pCode = spv_d3d7_frag;
     CK(vkCreateShaderModule(dev, &smi, NULL, &fs_mod));
+    smi.codeSize = sizeof spv_post_vert; smi.pCode = spv_post_vert;
+    CK(vkCreateShaderModule(dev, &smi, NULL, &post_vs));
+    smi.codeSize = sizeof spv_post_frag; smi.pCode = spv_post_frag;
+    CK(vkCreateShaderModule(dev, &smi, NULL, &post_fs));
+    smi.codeSize = sizeof spv_zoom_frag; smi.pCode = spv_zoom_frag;
+    CK(vkCreateShaderModule(dev, &smi, NULL, &zoom_fs));
+    smi.codeSize = sizeof spv_restore_frag; smi.pCode = spv_restore_frag;
+    CK(vkCreateShaderModule(dev, &smi, NULL, &restore_fs));
     rt_log("vk: %s, Vulkan %u.%u.%u%s\n", props.deviceName, VK_API_VERSION_MAJOR(props.apiVersion),
            VK_API_VERSION_MINOR(props.apiVersion), VK_API_VERSION_PATCH(props.apiVersion), validate ? ", validation on" : "");
     return 1;

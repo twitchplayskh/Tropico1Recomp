@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tropico Recomp for Android: the launcher (settings, game files) and the game (a NativeActivity
+     running libtropico.so in its own process). Built by tools/apk.py; docs/android.md -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.tropicorecomp.port">
+
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x403000" android:required="true" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:hasCode="true"
+        android:extractNativeLibs="false"
+        android:allowBackup="false"
+        android:appCategory="game"
+        android:isGame="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <activity android:name=".LauncherActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".GameActivity"
+            android:exported="false"
+            android:process=":game"
+            android:taskAffinity="org.tropicorecomp.port.game"
+            android:label="@string/app_name"
+            android:screenOrientation="sensorLandscape"
+            android:resizeableActivity="false"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
+            android:theme="@style/GameTheme">
+            <meta-data android:name="android.app.lib_name" android:value="tropico" />
+        </activity>
+    </application>
+</manifest>

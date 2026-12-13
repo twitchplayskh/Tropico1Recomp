@@ -44,9 +44,12 @@ enum { PAGE = 0x1e37, ID_LABEL = 0x1f01, ID_SLIDER = 0x1f11, ID_VALUE = 0x1f21, 
 /* the Advanced tab (advanced.c): the page of tab 5, its checkboxes, their label and help texts */
 enum { ADV_PAGE = 0x1e38, ID_ADV = 0x1f31, TXT_ADV = TXT + 0x01, TXT_ADV_LABEL = TXT + 0x40, TXT_ADV_HELP = TXT + 0x60 };
 static const int row_y[NROW] = { 390, 510, 630, 750 };   /* under the game's Sound Volume (270) */
-/* the Overview: a VSync checkbox (a copy of Full Screen) under Resolution */
-enum { VSYNC_Y = 390 };
-enum { OV_PAGE = 0x1e33, ID_VSYNC = 0x1f41, TXT_VSYNC = TXT + 0x30, TXT_VSYNC_HELP = TXT + 0x31 };
+/* the Overview: VSync, Integer Scaling and Sharpening checkboxes (copies of Full Screen) under
+ * Resolution */
+enum { VSYNC_Y = 368, INTSCALE_Y = 466, SHARPEN_Y = 564 };
+enum { OV_PAGE = 0x1e33, ID_VSYNC = 0x1f41, TXT_VSYNC = TXT + 0x30, TXT_VSYNC_HELP = TXT + 0x31,
+       ID_INTSCALE = 0x1f42, TXT_INTSCALE = TXT + 0x32, TXT_INTSCALE_HELP = TXT + 0x33,
+       ID_SHARPEN = 0x1f43, TXT_SHARPEN = TXT + 0x34, TXT_SHARPEN_HELP = TXT + 0x35 };
 static int vol[NROW] = { 100, -1, 100, 100 };   /* percent; music is the game's own setting */
 
 /* ------------------------------------------------------------------ settings file */
@@ -84,6 +87,13 @@ static const char *const texts[] = {
     [0x30] = "VSync",
              "Shows each frame for exactly one refresh of the monitor: smooth movement and no tearing. "
              "Unticked, frames are shown as soon as they are drawn: the lowest delay, but the picture may tear.",
+             "Integer Scaling",
+             "Enlarges the picture only by whole steps (2x, 3x, ...), each game pixel a sharp square: crisp, "
+             "but black borders when the screen is not a whole multiple of the resolution. Unticked, the picture "
+             "fills the screen and is smoothed.",
+             "Sharpening",
+             "Contrast-adaptive sharpening of the picture on the screen: brings back detail lost when it is "
+             "enlarged, without halos around edges.",
 };
 /* 0x4f1f40, text by id (ECX); ids TXT.. are ours */
 void f_4f1f40(rt_cpu *cpu) {
@@ -95,7 +105,7 @@ void f_4f1f40(rt_cpu *cpu) {
     if (cpu->ECX == 0x0b27 && g_vk)
         t = "Toggles whether the game fills the screen or plays in a window. Full screen is a borderless "
             "window over the whole monitor: the display mode is never changed and Alt+Tab is instant.";
-    if (t) { cpu->EAX = (uint32_t)(uintptr_t)t; cpu->ESP += 4; return; }
+    if (t) { cpu->EAX = rt_guest_str(t); cpu->ESP += 4; return; }
     lf_4f1f40(cpu);
 }
 
@@ -229,6 +239,21 @@ static int relayout(void) {
         ctl_move(res[i], 0, 0, 270 - (int16_t)M16(res[i] + 0xd), 0);
     }
     ctl_move(shift, 0, -20000, 0, 0);
+#ifdef RT_PORT
+    /* the Android build has hardware 3D only (res.c forces it): the 3D Mode row (label, Software,
+     * Hardware at y 660) goes, and the rows under it move up into its place */
+    {
+        uint32_t m3[3] = { book_ctl(0, 660), book_ctl(0x1ea2, -1), book_ctl(0x1ea3, -1) };
+        if (m3[1] && m3[2]) {
+            int n = 0;
+            for (uint32_t c = M32(book_win + 0x61); c && n < 600; c = M32(c + 0x62), n++) {
+                int16_t y = (int16_t)M16(c + 0xd), x = (int16_t)M16(c + 0xb);
+                if (M16(c + 9) == OV_PAGE && y > 660 && y < 4000 && x > -10000) ctl_move(c, 0, 0, -100, 0);
+            }
+            for (int i = 0; i < 3; i++) if (m3[i]) ctl_move(m3[i], 0, -20000, 0, 0);
+        }
+    }
+#endif
     return 1;
 }
 
@@ -267,6 +292,8 @@ void hook_4e88a5(rt_cpu *cpu) {
                        0x0b47, (uint16_t)(TXT_ADV_HELP + i));
     /* VSync: a copy of Full Screen (label text 2854, help 2855) under Resolution */
     if (ok) ok &= clone_on(0x1ea0, ID_VSYNC, OV_PAGE, VSYNC_Y, 0x0b26, TXT_VSYNC, 0x0b27, TXT_VSYNC_HELP);
+    if (ok) ok &= clone_on(0x1ea0, ID_INTSCALE, OV_PAGE, INTSCALE_Y, 0x0b26, TXT_INTSCALE, 0x0b27, TXT_INTSCALE_HELP);
+    if (ok) ok &= clone_on(0x1ea0, ID_SHARPEN, OV_PAGE, SHARPEN_Y, 0x0b26, TXT_SHARPEN, 0x0b27, TXT_SHARPEN_HELP);
     if (ok && !relayout()) { rt_log("audio: the Overview's controls are not as expected\n"); ok = 0; }
     if (!ok) { rt_log("audio: no Audio tab (settings.win not as expected)\n"); return; }
     uint32_t end = 0x7d4;
@@ -308,7 +335,7 @@ static void show_row(rt_cpu *cpu, int r) {
     int v = r == MUSIC ? music_vol() : vol[r];
     snprintf(vtext[r], sizeof vtext[r], "%d%%", v);
     win_msg(cpu, 0x66, ID_SLIDER + r, (uint32_t)v);
-    win_msg(cpu, 0x71, ID_VALUE + r, (uint32_t)(uintptr_t)vtext[r]);
+    win_msg(cpu, 0x71, ID_VALUE + r, rt_guest_str(vtext[r]));
 }
 /* 0x490a60: the book shows the current settings; ours too (the guard [0x5f801c] keeps the
  * value messages from coming back to the handler as changes) */
@@ -318,6 +345,8 @@ void hook_490a60(rt_cpu *cpu) {
     for (int r = 0; r < NROW; r++) show_row(cpu, r);
     for (int i = 0; i < ADV_COUNT; i++) win_msg(cpu, 0x79, ID_ADV + i, (uint32_t)adv_on(i));   /* ticked or not */
     win_msg(cpu, 0x79, ID_VSYNC, (uint32_t)vsync_enabled());
+    win_msg(cpu, 0x79, ID_INTSCALE, (uint32_t)video_int_scale());
+    win_msg(cpu, 0x79, ID_SHARPEN, (uint32_t)video_sharpen());
     W32(0x5f801c, M32(0x5f801c) - 1);
 }
 /* 0x490254, the book's message handler (0x490140), message 0xca: control [ESI+4] changed to
@@ -328,6 +357,8 @@ void hook_490254(rt_cpu *cpu) {
     int i = (int)M32(cpu->ESI + 4) - ID_ADV;
     if (i >= 0 && i < ADV_COUNT) adv_set(i, M32(cpu->ESI + 8) != 0);
     if (M32(cpu->ESI + 4) == ID_VSYNC) vsync_set(M32(cpu->ESI + 8) != 0);
+    if (M32(cpu->ESI + 4) == ID_INTSCALE) video_set_int_scale(M32(cpu->ESI + 8) != 0);
+    if (M32(cpu->ESI + 4) == ID_SHARPEN) video_set_sharpen(M32(cpu->ESI + 8) != 0);
 }
 /* 0x491d14: the book has registered its handlers (0x401a2d -> 0x491280); ours too */
 void hook_491d14(rt_cpu *cpu) {
@@ -370,28 +401,49 @@ static sample_t samples[256];
 static uint32_t binks[8];
 
 static int scaled(int game, int r) { load_vols(); return (game * vol[r] + 50) / 100; }
-static uint32_t real(const char *name) {
-    int i = hle_index(name);
-    return i >= 0 ? hle_real[i] : 0;
+/* the Miles/Bink function behind an import: the real DLL on Windows, the port's own (miles.c) */
+#ifdef RT_PORT
+uint32_t port_real_call(const char *name, uint32_t a, uint32_t b, uint32_t c);
+static uint32_t real_call(const char *name, int n, uint32_t a, uint32_t b, uint32_t c) {
+    (void)n;
+    return port_real_call(name, a, b, c);
 }
+#else
+static uint32_t real_call(const char *name, int n, uint32_t a, uint32_t b, uint32_t c) {
+    int i = hle_index(name);
+    uint32_t fn = i >= 0 ? hle_real[i] : 0, r = 0;
+    if (!fn) return 0;
+    hle_unlock();
+    switch (n) {
+    case 1: r = ((uint32_t (__stdcall *)(uint32_t))(uintptr_t)fn)(a); break;
+    case 2: r = ((uint32_t (__stdcall *)(uint32_t, uint32_t))(uintptr_t)fn)(a, b); break;
+    default: r = ((uint32_t (__stdcall *)(uint32_t, uint32_t, uint32_t))(uintptr_t)fn)(a, b, c); break;
+    }
+    hle_lock();
+    return r;
+}
+#endif
 static int alog(void) { static int on = -1; if (on < 0) on = getenv("TROPICO_AUDIO_LOG") != NULL; return on; }
 static void set_stream(uint32_t h, int v) {
     if (alog()) rt_log("audio: stream %08x volume %d\n", h, v);
-    static uint32_t fn; if (!fn) fn = real("_AIL_set_stream_volume@8");
-    hle_unlock(); ((void (__stdcall *)(uint32_t, int))(uintptr_t)fn)(h, v); hle_lock();
+    real_call("_AIL_set_stream_volume@8", 2, h, (uint32_t)v, 0);
 }
 static void set_sample(uint32_t h, int v, int pan) {
     if (alog()) rt_log("audio: sound %08x volume %d pan %d\n", h, v, pan);
-    static uint32_t fn; if (!fn) fn = real("_AIL_quick_set_volume@12");
-    hle_unlock(); ((void (__stdcall *)(uint32_t, int, int))(uintptr_t)fn)(h, v, pan); hle_lock();
+    real_call("_AIL_quick_set_volume@12", 3, h, (uint32_t)v, (uint32_t)pan);
 }
 static void set_bink(uint32_t b) {
-    static FARPROC fn; static int tried;
-    if (!tried++) { HMODULE m = GetModuleHandleA("binkw32.dll"); if (m) fn = GetProcAddress(m, "_BinkSetVolume@8"); }
-    if (!fn || !b) return;
+    if (!b) return;
     load_vols();
     if (alog()) rt_log("audio: video %08x volume %d\n", b, 32768 * vol[CUT] / 100);
+#ifdef RT_PORT
+    port_real_call("_BinkSetVolume@8", b, (uint32_t)(32768 * vol[CUT] / 100), 0);
+#else
+    static FARPROC fn; static int tried;
+    if (!tried++) { HMODULE m = GetModuleHandleA("binkw32.dll"); if (m) fn = GetProcAddress(m, "_BinkSetVolume@8"); }
+    if (!fn) return;
     hle_unlock(); ((void (__stdcall *)(uint32_t, int))fn)(b, 32768 * vol[CUT] / 100); hle_lock();
+#endif
 }
 static sample_t *sample_of(uint32_t h, int add) {
     sample_t *fr = NULL;
@@ -406,11 +458,8 @@ static void apply_all(void) {
 }
 
 void hle_AIL_open_stream(void) {
-    static uint32_t fn; if (!fn) fn = real("_AIL_open_stream@12");
     uint32_t dig = ARG(0), name = ARG(1), mem = ARG(2);
-    hle_unlock();
-    uint32_t h = ((uint32_t (__stdcall *)(uint32_t, uint32_t, uint32_t))(uintptr_t)fn)(dig, name, mem);
-    hle_lock();
+    uint32_t h = real_call("_AIL_open_stream@12", 3, dig, name, mem);
     if (h) {
         int voice = name && _strnicmp((const char *)(uintptr_t)name, "voice", 5) == 0;
         stream_t *s = NULL;
@@ -423,10 +472,9 @@ void hle_AIL_open_stream(void) {
     HLE_RET(h, 3);
 }
 void hle_AIL_close_stream(void) {
-    static uint32_t fn; if (!fn) fn = real("_AIL_close_stream@4");
     uint32_t h = ARG(0);
     for (int i = 0; i < 16; i++) if (streams[i].h == h) streams[i].h = 0;
-    hle_unlock(); ((void (__stdcall *)(uint32_t))(uintptr_t)fn)(h); hle_lock();
+    real_call("_AIL_close_stream@4", 1, h, 0, 0);
     HLE_RET(0, 1);
 }
 void hle_AIL_set_stream_volume(void) {
@@ -443,21 +491,17 @@ void hle_AIL_quick_set_volume(void) {
     HLE_RET(0, 3);
 }
 void hle_AIL_quick_play(void) {
-    static uint32_t fn; if (!fn) fn = real("_AIL_quick_play@8");
     uint32_t h = ARG(0), loop = ARG(1);
     sample_t *s = sample_of(h, 1);
     if (s && !s->set && vol[FX] != 100) set_sample(h, scaled(127, FX), 64);   /* never given a volume: full */
-    hle_unlock();
-    uint32_t r = ((uint32_t (__stdcall *)(uint32_t, uint32_t))(uintptr_t)fn)(h, loop);
-    hle_lock();
+    uint32_t r = real_call("_AIL_quick_play@8", 2, h, loop, 0);
     HLE_RET(r, 2);
 }
 void hle_AIL_quick_unload(void) {
-    static uint32_t fn; if (!fn) fn = real("_AIL_quick_unload@4");
     uint32_t h = ARG(0);
     sample_t *s = sample_of(h, 0);
     if (s) s->h = 0;
-    hle_unlock(); ((void (__stdcall *)(uint32_t))(uintptr_t)fn)(h); hle_lock();
+    real_call("_AIL_quick_unload@4", 1, h, 0, 0);
     HLE_RET(0, 1);
 }
 /* from hle_BinkOpen: a video opened */
@@ -470,9 +514,8 @@ void audio_bink_open(uint32_t b) {
     if (vol[CUT] != 100) set_bink(b);
 }
 void hle_BinkClose(void) {
-    static uint32_t fn; if (!fn) fn = real("_BinkClose@4");
     uint32_t b = ARG(0);
     for (int i = 0; i < 8; i++) if (binks[i] == b) binks[i] = 0;
-    hle_unlock(); ((void (__stdcall *)(uint32_t))(uintptr_t)fn)(b); hle_lock();
+    real_call("_BinkClose@4", 1, b, 0, 0);
     HLE_RET(0, 1);
 }

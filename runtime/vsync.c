@@ -24,7 +24,9 @@
  * TROPICO_VSYNC=0 turns all of this off (original pacer, real GetTickCount). */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#ifndef RT_PORT
 #include <dwmapi.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +53,13 @@ static uint32_t tick_base;
 static SRWLOCK lock = SRWLOCK_INIT;
 
 /* ------------------------------------------------------------------ the display's vblank */
+#ifdef RT_PORT
+/* port: the clock runs at the display's rate; the FIFO swapchain does the waiting */
+#include "port/plat.h"
+static uint32_t disp_num = 60, disp_den = 1;
+static void *kmt_mon;
+static void open_display(void) { int hz = plat_refresh_hz(); disp_num = hz > 1 ? (uint32_t)hz : 60; disp_den = 1; kmt_mon = (void *)1; }
+#else
 typedef struct { HDC hdc; UINT adapter; LUID luid; UINT src; } kmt_open_t;
 typedef struct { UINT adapter; UINT device; UINT src; } kmt_wait_t;
 static LONG (APIENTRY *kmt_open)(kmt_open_t *);
@@ -94,6 +103,7 @@ static void open_display(void) {
     }
     rt_log("vsync: display %s at %.3f Hz, vblank wait %s\n", mi.szDevice, (double)disp_num / disp_den, kmt_ok ? "D3DKMT" : "DwmFlush");
 }
+#endif
 
 /* ------------------------------------------------------------------ the clock */
 static LONGLONG qpc_now(void) { LARGE_INTEGER n; QueryPerformanceCounter(&n); return n.QuadPart; }
@@ -120,6 +130,9 @@ static void set_rate(void) {
     qpc_period = qpc_freq * hz_den / hz_num;
     anchor_qpc = qpc_now(); anchor_count = c + 1; last_count = c + 1;
     ms_base_count = c + 1; ms_base = ms;
+#ifdef RT_PORT
+    mode = 0;
+#else
     if (!wtimer) wtimer = CreateWaitableTimerExW(NULL, NULL, 0x2 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     if (mode && !vb_evt) {
         vb_evt = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -127,17 +140,46 @@ static void set_rate(void) {
         HANDLE t = CreateThread(NULL, 64 * 1024, vblank_thread, NULL, 0, NULL);
         if (t) { SetThreadPriority(t, THREAD_PRIORITY_HIGHEST); CloseHandle(t); }
     }
+#endif
     rt_log("vsync: %s clock at %.3f Hz\n", mode ? "display" : fixed_hz ? "fixed" : "free (VSync off)", (double)hz_num / hz_den);
 }
 
+/* <overlay>\data2\recomp_video.txt: "vsync 1", "integer_scaling 0", "sharpening 0" */
 static char cfg_path[MAX_PATH];
+static int want_int_scale, want_sharpen;
 static void load_cfg(void) {
+    static int done;
+    if (done++) return;
     snprintf(cfg_path, sizeof cfg_path, "%s\\data2\\recomp_video.txt", vfs_root());
     FILE *f = fopen(cfg_path, "r");
     if (!f) return;
     char k[32]; int v;
-    while (fscanf(f, "%31s %d", k, &v) == 2) if (!strcmp(k, "vsync")) want_vsync = v != 0;
+    while (fscanf(f, "%31s %d", k, &v) == 2) {
+        if (!strcmp(k, "vsync")) want_vsync = v != 0;
+        else if (!strcmp(k, "integer_scaling")) want_int_scale = v != 0;
+        else if (!strcmp(k, "sharpening")) want_sharpen = v != 0;
+    }
     fclose(f);
+}
+static void save_cfg(void) {
+    FILE *f = cfg_path[0] ? fopen(cfg_path, "w") : NULL;
+    if (f) { fprintf(f, "vsync %d\ninteger_scaling %d\nsharpening %d\n", want_vsync, want_int_scale, want_sharpen); fclose(f); }
+}
+
+/* the Integer Scaling and Sharpening boxes (used by vk_gpu.c's present) */
+int video_int_scale(void) { load_cfg(); return want_int_scale; }
+int video_sharpen(void) { load_cfg(); return want_sharpen; }
+void video_set_int_scale(int on) {
+    load_cfg();
+    if ((on = on != 0) == want_int_scale) return;
+    want_int_scale = on; save_cfg();
+    rt_log("video: integer scaling %s\n", on ? "on" : "off");
+}
+void video_set_sharpen(int on) {
+    load_cfg();
+    if ((on = on != 0) == want_sharpen) return;
+    want_sharpen = on; save_cfg();
+    rt_log("video: sharpening %s\n", on ? "on" : "off");
 }
 
 void vsync_init(int scripted) {
@@ -165,8 +207,7 @@ void vsync_set(int on) {
     on = on != 0;
     if (on == want_vsync) return;
     want_vsync = on;
-    FILE *f = cfg_path[0] ? fopen(cfg_path, "w") : NULL;
-    if (f) { fprintf(f, "vsync %d\n", on); fclose(f); }
+    load_cfg(); save_cfg();
     rt_log("vsync: VSync %s\n", on ? "on" : "off");
     if (!virt && g_vsync) { AcquireSRWLockExclusive(&lock); set_rate(); ReleaseSRWLockExclusive(&lock); }
     void vk_present_mode_changed(void); vk_present_mode_changed();
@@ -200,6 +241,7 @@ uint32_t vsync_tick_count(int main_thread) {
     return tick_base + vsync_ms();
 }
 
+#ifndef RT_PORT
 /* a vblank just passed (vblank thread): anchor the count to it */
 static void anchor_vblank(LONGLONG now) {
     uint64_t prev = count_at(now);
@@ -232,22 +274,27 @@ DWORD WINAPI vblank_thread(void *arg) {
     }
 }
 
+#endif
+
 /* Block until the tick counter is past n; return the new count. */
 uint64_t vsync_wait_after(uint64_t n) {
     spin = 0;
     if (virt) { if (vcount <= n) vcount = n + 1; return vcount; }
+#ifndef RT_PORT
     static int checked;
     if (mode && !(checked++ & 255)) {   /* the window moved to another monitor */
         AcquireSRWLockExclusive(&lock);
         if (MonitorFromWindow(game_window(), MONITOR_DEFAULTTOPRIMARY) != kmt_mon) { kmt_mon = 0; set_rate(); }
         ReleaseSRWLockExclusive(&lock);
     }
+#endif
     uint64_t c;
     while ((c = vsync_count()) <= n) {
         AcquireSRWLockExclusive(&lock);
         LONGLONG left = anchor_qpc + (LONGLONG)(n + 1 - anchor_count) * qpc_period - qpc_now();
         int on = mode;
         ReleaseSRWLockExclusive(&lock);
+#ifndef RT_PORT
         if (on && vb_evt) {
             /* the vblank, or the estimate of it plus 2 ms if no vblank comes */
             WaitForSingleObject(vb_evt, left > 0 ? (DWORD)(left * 1000 / qpc_freq) + 2 : 1);
@@ -258,6 +305,9 @@ uint64_t vsync_wait_after(uint64_t n) {
             LARGE_INTEGER due = { .QuadPart = -(left * 10000000 / qpc_freq) };
             if (SetWaitableTimer(wtimer, &due, 0, NULL, NULL, FALSE)) { WaitForSingleObject(wtimer, 100); continue; }
         }
+#else
+        (void)on;
+#endif
         if (left > qpc_freq / 500) Sleep(1); else YieldProcessor();
     }
     return c;

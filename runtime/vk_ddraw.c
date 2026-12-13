@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
+#include <math.h>
 #include "runtime.h"
 #include "vk.h"
 
@@ -29,8 +30,29 @@ extern uint32_t g_vidmem_cap;
 
 enum { I_EXP, I_DD, I_DD1, I_SURF, I_CLIP, I_D3D, I_DEV, I_N };
 static const char *const iface_name[I_N] = { "ddraw.dll", "DirectDraw7", "DirectDraw", "Surface7", "Clipper", "Direct3D7", "Device7" };
-static uint8_t tramp[I_N * 64];
+#define TRAMP_SIZE (I_N * 64)
+#ifdef RT_PORT
+/* the game reads method tables and calls through them: on the port they live in low memory,
+ * and the trampolines are addresses of a reserved region nothing is mapped at */
+static uint8_t *tramp;
+static uint32_t (*vtbl)[64];
+uint32_t rt_call_guest(uint32_t fn, const uint32_t *args, int n);
+uint32_t rt_tramp_region(uint32_t size);
+/* a guest callback with host data the game reads: copied to low memory for the call */
+static uint32_t lo_copy(const void *p, size_t n) {
+    static uint8_t *ring; static size_t at;
+    if (!ring) ring = lo_alloc(1 << 16);
+    if (at + n > (1 << 16)) at = 0;
+    memcpy(ring + at, p, n);
+    uint32_t r = LO32(ring + at);
+    at = (at + n + 15) & ~(size_t)15;
+    return r;
+}
+#define GCB(fn, ...) rt_call_guest((fn), (const uint32_t[]){ __VA_ARGS__ }, sizeof((const uint32_t[]){ __VA_ARGS__ }) / 4)
+#else
+static uint8_t tramp[TRAMP_SIZE];
 static uint32_t vtbl[I_N][64];
+#endif
 typedef uint32_t (*meth)(const uint32_t *a);
 static meth handlers[I_N][64];
 /* argument counts including "this" */
@@ -74,7 +96,14 @@ typedef struct {
     D3DVIEWPORT7 vp;
 } dev_t;
 
+#ifdef RT_PORT
+static obj *dd7p, *dd1p, *d3dp;
+#define dd7 (*dd7p)
+#define dd1 (*dd1p)
+#define d3d (*d3dp)
+#else
 static obj dd7, dd1, d3d;
+#endif
 static HWND g_wnd;
 static int coop_fullscreen, mode_w, mode_h, mode_bpp = 32;
 static surf *primary;
@@ -101,8 +130,9 @@ static uint32_t m_addref(const uint32_t *a) { return (uint32_t)++((obj *)P(a[0])
 static uint32_t m_ok(const uint32_t *a) { return 0; }
 
 static void parse_guid(const char *s, GUID *g) {   /* "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" */
-    unsigned d4[8];
-    sscanf(s, "%8lx-%4hx-%4hx-%2x%2x-%2x%2x%2x%2x%2x%2x", &g->Data1, &g->Data2, &g->Data3, &d4[0], &d4[1], &d4[2], &d4[3], &d4[4], &d4[5], &d4[6], &d4[7]);
+    unsigned d4[8], d1 = 0, d2 = 0, d3 = 0;
+    sscanf(s, "%8x-%4x-%4x-%2x%2x-%2x%2x%2x%2x%2x%2x", &d1, &d2, &d3, &d4[0], &d4[1], &d4[2], &d4[3], &d4[4], &d4[5], &d4[6], &d4[7]);
+    g->Data1 = d1; g->Data2 = (uint16_t)d2; g->Data3 = (uint16_t)d3;
     for (int i = 0; i < 8; i++) g->Data4[i] = (uint8_t)d4[i];
 }
 static int guid_eq(uint32_t p, const char *s) {
@@ -288,7 +318,11 @@ static uint32_t dd_enum_modes(const uint32_t *a) {
         int w, h; res_size(i, &w, &h);
         for (int b = 0; b < 2; b++) {
             DDSURFACEDESC2 d; fill_mode_desc(&d, size, w, h, bpps[b]);
+#ifdef RT_PORT
+            if (GCB(a[4], lo_copy(&d, sizeof d), a[3]) == DDENUMRET_CANCEL) return 0;
+#else
             if (cb(&d, P(a[3])) == DDENUMRET_CANCEL) return 0;
+#endif
         }
     }
     return 0;
@@ -463,7 +497,11 @@ static uint32_t s_lock(const uint32_t *a) {
     fill_desc(s, d);
     d->dwFlags |= DDSD_LPSURFACE;
     const RECT *r = P(a[1]);
+#ifdef RT_PORT
+    d->lpSurface = LO32(s->mem + (r ? (size_t)r->top * s->pitch + (size_t)r->left * (s->bpp / 8) : 0));
+#else
     d->lpSurface = s->mem + (r ? (size_t)r->top * s->pitch + (size_t)r->left * (s->bpp / 8) : 0);
+#endif
     return 0;
 }
 static void upload_tex(surf *s) {
@@ -480,6 +518,7 @@ static uint32_t s_unlock(const uint32_t *a) {
 static uint32_t s_set_clipper(const uint32_t *a) { ((surf *)P(a[0]))->clipper = a[1]; return 0; }
 static uint32_t s_get_dd(const uint32_t *a) { dd7.ref++; *(uint32_t *)P(a[1]) = (uint32_t)(uintptr_t)&dd7; return 0; }
 
+static int texstat_on(void) { static int on = -1; if (on < 0) on = getenv("TROPICO_TEXSTAT") != NULL; return on; }
 static int on_screen(const surf *s) { return s->kind == S_PRIMARY || s->kind == S_BACK; }
 static vkg_image *gpu_target(surf *s) { return on_screen(s) ? vkg_screen() : s->img; }
 
@@ -551,6 +590,16 @@ static uint32_t do_blt(surf *d, const RECT *pdr, surf *s, const RECT *psr, uint3
     int sw = sr.right - sr.left, sh = sr.bottom - sr.top, dw = dr.right - dr.left, dh = dr.bottom - dr.top;
     if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return 0;
     vkg_image *dimg = gpu_target(d);
+    if (texstat_on()) {
+        static uint32_t n[4][3]; static uint64_t px[4][3];
+        int dk = d->kind == S_RT ? 0 : on_screen(d) ? 1 : d->kind == S_TEX ? 2 : 3, sk = s->mem ? 0 : s->img ? 1 : 2;
+        n[dk][sk]++; px[dk][sk] += (uint64_t)dw * dh;
+        static uint32_t tot; if (++tot % 3000 == 0) {
+            rt_log("texstat: blts to RT cpu %u (%llu px) gpu %u (%llu px); to screen cpu %u (%llu px) gpu %u (%llu px); to tex cpu %u gpu %u; to plain cpu %u gpu %u\n",
+                   n[0][0], px[0][0], n[0][1], px[0][1], n[1][0], px[1][0], n[1][1], px[1][1], n[2][0], n[2][1], n[3][0], n[3][1]);
+            memset(n, 0, sizeof n); memset(px, 0, sizeof px);
+        }
+    }
     if (s->mem && d->mem && !on_screen(d)) {                    /* CPU to CPU */
         cpu_blt(d, dr, s, sr, key);
         if (d->kind == S_TEX) upload_tex(d);
@@ -647,7 +696,11 @@ static uint32_t d3d_enum_devices(const uint32_t *a) {
     static char name[3][40] = { "RGB Emulation", "Direct3D HAL", "Direct3D T&L HAL" };
     for (int i = 0; i < 3; i++) {
         D3DDEVICEDESC7 d; fill_devdesc(&d, guids[i]);
+#ifdef RT_PORT
+        if (GCB(a[1], lo_copy(desc[i], 40), lo_copy(name[i], 40), lo_copy(&d, sizeof d), a[2]) == D3DENUMRET_CANCEL) break;
+#else
         if (cb(desc[i], name[i], &d, P(a[2])) == D3DENUMRET_CANCEL) break;
+#endif
     }
     return 0;
 }
@@ -659,7 +712,11 @@ static uint32_t d3d_enum_z(const uint32_t *a) {
         DDPIXELFORMAT pf; memset(&pf, 0, sizeof pf);
         pf.dwSize = sizeof pf; pf.dwFlags = DDPF_ZBUFFER; pf.dwZBufferBitDepth = depth[i];
         pf.dwZBitMask = depth[i] == 32 ? 0xffffffffu : (1u << depth[i]) - 1;
+#ifdef RT_PORT
+        if (GCB(a[2], lo_copy(&pf, sizeof pf), a[3]) == D3DENUMRET_CANCEL) break;
+#else
         if (cb(&pf, P(a[3])) == D3DENUMRET_CANCEL) break;
+#endif
     }
     return 0;
 }
@@ -682,11 +739,12 @@ static void dev_defaults(dev_t *d) {
         t[D3DTSS_MAGFILTER] = D3DTFG_POINT; t[D3DTSS_MINFILTER] = D3DTFN_POINT; t[D3DTSS_MIPFILTER] = D3DTFP_NONE;
     }
 }
+static dev_t *last_dev;                            /* the device drawing (the world cut's render target) */
 static uint32_t d3d_create_device(const uint32_t *a) {
     surf *rt = SURF(a[2]);
     if (!rt) return DDERR_INVALIDPARAMS;
     dev_t *d = new_obj(I_DEV, sizeof(dev_t));
-    d->rt = rt; rt->ref++;
+    d->rt = rt; rt->ref++; last_dev = d;
     dev_defaults(d);
     d->vp.dwWidth = rt->w; d->vp.dwHeight = rt->h; d->vp.dvMaxZ = 1;
     *(uint32_t *)P(a[3]) = (uint32_t)(uintptr_t)d;
@@ -704,7 +762,11 @@ static uint32_t dev_enum_tex(const uint32_t *a) {
         { 32, 0xff0000, 0xff00, 0xff, 0xff000000u }, { 32, 0xff0000, 0xff00, 0xff, 0 } };
     for (int i = 0; i < 5; i++) {
         DDPIXELFORMAT pf; pf_rgb(&pf, (int)f[i][0], f[i][1], f[i][2], f[i][3], f[i][4]);
+#ifdef RT_PORT
+        if (GCB(a[1], lo_copy(&pf, sizeof pf), a[2]) == D3DENUMRET_CANCEL) break;
+#else
         if (cb(&pf, P(a[2])) == D3DENUMRET_CANCEL) break;
+#endif
     }
     return 0;
 }
@@ -712,7 +774,7 @@ static uint32_t dev_get_d3d(const uint32_t *a) { d3d.ref++; *(uint32_t *)P(a[1])
 static uint32_t dev_set_rt(const uint32_t *a) {
     dev_t *d = P(a[0]); surf *s = SURF(a[1]);
     if (!s || !s->img) { LOG_ONCE("vk: SetRenderTarget to a surface without a GPU image\n"); return DDERR_INVALIDPARAMS; }
-    s->ref++; d->rt = s;
+    s->ref++; d->rt = s; last_dev = d;
     return 0;
 }
 static uint32_t dev_get_rt(const uint32_t *a) { dev_t *d = P(a[0]); d->rt->ref++; *(uint32_t *)P(a[1]) = (uint32_t)(uintptr_t)d->rt; return 0; }
@@ -824,6 +886,73 @@ static const void *canon_verts(uint32_t fvf, const uint8_t *v, uint32_t n, const
     *count = out_n;
     return buf;
 }
+/* TROPICO_TEXSTAT=1: how textured triangles map texels to pixels, and how many have slanted
+ * edges (logged every 2000 draws) */
+static void texstat(dev_t *d, uint32_t type, const void *cv, uint32_t count) {
+    static uint32_t ndraw, ntri, bucket[6], slant, blend, atest, untex, filt_lin, rt_other;
+    static int tsz[8][3]; static int ntsz; static uint32_t fmt[4]; static int eh[16384][5];
+    if (type < D3DPT_TRIANGLELIST || count < 3) return;
+    ndraw++;
+    const float *v = cv;   /* 8 floats a vertex: x y z rhw dif spec u v */
+    surf *tx = d->tex[0];
+    if (d->rs[D3DRENDERSTATE_ALPHABLENDENABLE]) blend++;
+    if (d->rs[D3DRENDERSTATE_ALPHATESTENABLE] || d->rs[D3DRENDERSTATE_COLORKEYENABLE]) atest++;
+    if (d->tss[0][D3DTSS_MAGFILTER] >= D3DTFG_LINEAR) filt_lin++;
+    if (d->rt && d->rt->kind != S_PRIMARY && d->rt->kind != S_BACK && gpu_target(d->rt) != vkg_screen()) rt_other++;
+    uint32_t tris = type == D3DPT_TRIANGLELIST ? count / 3 : count - 2;
+    for (uint32_t t = 0; t < tris; t++) {
+        uint32_t i0 = type == D3DPT_TRIANGLELIST ? t * 3 : type == D3DPT_TRIANGLEFAN ? 0 : t, i1 = type == D3DPT_TRIANGLELIST ? t * 3 + 1 : t + 1, i2 = type == D3DPT_TRIANGLELIST ? t * 3 + 2 : t + 2;
+        const float *a = v + i0 * 8, *b = v + i1 * 8, *c = v + i2 * 8;
+        ntri++;
+        const float *e[3][2] = { { a, b }, { b, c }, { c, a } };
+        int sl = 0;
+        for (int k = 0; k < 3; k++) {
+            float dx = e[k][1][0] - e[k][0][0], dy = e[k][1][1] - e[k][0][1];
+            if (dx * dx > 0.25f && dy * dy > 0.25f) sl = 1;   /* hypotenuses of quads count too */
+        }
+        /* a quad's diagonal is slanted by construction: count a triangle slanted only if two edges are */
+        int nsl = 0;
+        for (int k = 0; k < 3; k++) { float dx = e[k][1][0] - e[k][0][0], dy = e[k][1][1] - e[k][0][1]; nsl += dx * dx > 0.25f && dy * dy > 0.25f; }
+        if (sl && nsl >= 2) slant++;
+        for (int k = 0; k < 3; k++) {          /* edges by rounded end points, to find unshared ones */
+            int x0 = (int)lrintf(e[k][0][0] * 4), y0 = (int)lrintf(e[k][0][1] * 4), x1 = (int)lrintf(e[k][1][0] * 4), y1 = (int)lrintf(e[k][1][1] * 4);
+            if (x0 > x1 || (x0 == x1 && y0 > y1)) { int t2 = x0; x0 = x1; x1 = t2; t2 = y0; y0 = y1; y1 = t2; }
+            uint32_t hsh = ((uint32_t)x0 * 73856093u ^ (uint32_t)y0 * 19349663u ^ (uint32_t)x1 * 83492791u ^ (uint32_t)y1 * 2654435761u) & 16383;
+            for (int pr = 0; pr < 64; pr++) {
+                int *E = eh[(hsh + pr) & 16383];
+                if (!E[4]) { E[0] = x0; E[1] = y0; E[2] = x1; E[3] = y1; E[4] = 1; break; }
+                if (E[0] == x0 && E[1] == y0 && E[2] == x1 && E[3] == y1) { E[4]++; break; }
+            }
+        }
+        if (!tx || tx->dead) { untex++; continue; }
+        fmt[tx->bpp == 16 ? (tx->pf.dwRGBAlphaBitMask == 0xf000 ? 0 : tx->pf.dwRGBAlphaBitMask == 0x8000 ? 1 : 2) : 3]++;
+        float as = fabsf((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]));
+        float at = fabsf((b[6] - a[6]) * (c[7] - a[7]) - (c[6] - a[6]) * (b[7] - a[7])) * tx->w * tx->h;
+        if (as < 1) continue;
+        float r = sqrtf(at / as);
+        bucket[r < 0.6f ? 0 : r < 0.9f ? 1 : r < 1.1f ? 2 : r < 1.5f ? 3 : r < 3 ? 4 : 5]++;
+        if (ntsz < 8) {
+            int f = 0; for (int q = 0; q < ntsz; q++) if (tsz[q][0] == tx->w && tsz[q][1] == tx->h) { tsz[q][2]++; f = 1; }
+            if (!f) { tsz[ntsz][0] = tx->w; tsz[ntsz][1] = tx->h; tsz[ntsz][2] = 1; ntsz++; }
+        }
+    }
+    if (ndraw % 2000 == 0) {
+        rt_log("texstat: %u draws, %u tris (%u untextured, %u slanted); texels/pixel <0.6 %u, <0.9 %u, ~1 %u, <1.5 %u, <3 %u, >=3 %u; "
+               "draws: blend %u, alpha test/key %u, linear %u, other RT %u\n", ndraw, ntri, untex, slant, bucket[0], bucket[1], bucket[2],
+               bucket[3], bucket[4], bucket[5], blend, atest, filt_lin, rt_other);
+        for (int q = 0; q < ntsz; q++) rt_log("texstat: texture %dx%d x%d\n", tsz[q][0], tsz[q][1], tsz[q][2]);
+        { double ls = 0, la = 0, lsh = 0;
+          for (int q = 0; q < 16384; q++) if (eh[q][4]) {
+              double dx = (eh[q][2] - eh[q][0]) / 4.0, dy = (eh[q][3] - eh[q][1]) / 4.0, L = sqrt(dx * dx + dy * dy);
+              int slanted = fabs(dx) > 0.5 && fabs(dy) > 0.5;
+              if (eh[q][4] == 1) { if (slanted) ls += L; else la += L; } else if (slanted) lsh += L;
+          }
+          rt_log("texstat: unshared edge length: slanted %.0f px, axis-aligned %.0f px; shared slanted %.0f px\n", ls, la, lsh);
+          memset(eh, 0, sizeof eh); }
+        rt_log("texstat: formats 4444 %u, 1555 %u, 565 %u, 32-bit %u\n", fmt[0], fmt[1], fmt[2], fmt[3]); memset(fmt, 0, sizeof fmt);
+        ndraw = ntri = slant = blend = atest = untex = filt_lin = rt_other = 0; memset(bucket, 0, sizeof bucket); ntsz = 0;
+    }
+}
 static uint32_t draw(dev_t *d, uint32_t type, uint32_t fvf, const void *v, uint32_t n, const uint16_t *idx, uint32_t nidx) {
     if (!v || !d->rt) return 0;
     uint32_t count;
@@ -831,17 +960,33 @@ static uint32_t draw(dev_t *d, uint32_t type, uint32_t fvf, const void *v, uint3
     if (!cv) return 0;
     if (type == D3DPT_POINTLIST) { LOG_ONCE("vk: point lists not drawn\n"); return 0; }
     vkg_state st; build_state(d, &st);
+    if (texstat_on()) texstat(d, type, cv, count);
     vkg_draw(rt_image(d), &st, (int)type, cv, count);
     return 0;
+}
+/* the island view has drawn (hook 0x4e8217): its picture before the interface, for the port's
+ * pinch zoom (vk_gpu.c) */
+void vkg_world_cut(vkg_image *rt);
+void vk_world_cut(void) { if (last_dev && last_dev->rt && last_dev->rt->img) vkg_world_cut(last_dev->rt->img); }
+extern int vkg_world_wanted;
+void vkg_world_pre(vkg_image *rt);
+void hook_4e8210(rt_cpu *cpu) {                       /* EDI: the control about to draw */
+    if (vkg_world_wanted && *(uint16_t *)(uintptr_t)(cpu->EDI + 4) == 253 && last_dev && last_dev->rt && last_dev->rt->img)
+        vkg_world_pre(last_dev->rt->img);
+}
+void hook_4e8217(rt_cpu *cpu) {                       /* EDI: the control that has just drawn */
+    if (vkg_world_wanted && *(uint16_t *)(uintptr_t)(cpu->EDI + 4) == 253) vk_world_cut();
 }
 static uint32_t dev_draw(const uint32_t *a) { return draw(P(a[0]), a[1], a[2], P(a[3]), a[4], NULL, 0); }
 static uint32_t dev_draw_indexed(const uint32_t *a) { return draw(P(a[0]), a[1], a[2], P(a[3]), a[4], P(a[5]), a[6]); }
 
 /* ------------------------------------------------------------------ ddraw.dll exports */
+#ifndef RT_PORT
 static uint32_t real_proc(const char *name) {
     HMODULE m = LoadLibraryA("ddraw.dll");
     return m ? (uint32_t)(uintptr_t)GetProcAddress(m, name) : 0;
 }
+#endif
 static int ready(void) {
     static int state;               /* 0 untried, 1 up, -1 failed */
     if (!state) {
@@ -851,13 +996,21 @@ static int ready(void) {
     return state > 0;
 }
 static uint32_t x_create_ex(const uint32_t *a) {
+#ifdef RT_PORT
+    if (!ready()) rt_fatal("Vulkan 1.3 is needed: no suitable GPU driver");
+#else
     if (!ready()) return ((HRESULT (__stdcall *)(void *, void *, void *, void *))P(real_proc("DirectDrawCreateEx")))(P(a[0]), P(a[1]), P(a[2]), P(a[3]));
+#endif
     dd7.ref++;
     *(uint32_t *)P(a[1]) = (uint32_t)(uintptr_t)&dd7;
     return 0;
 }
 static uint32_t x_create(const uint32_t *a) {
+#ifdef RT_PORT
+    if (!ready()) rt_fatal("Vulkan 1.3 is needed: no suitable GPU driver");
+#else
     if (!ready()) return ((HRESULT (__stdcall *)(void *, void *, void *))P(real_proc("DirectDrawCreate")))(P(a[0]), P(a[1]), P(a[2]));
+#endif
     dd1.ref++;
     *(uint32_t *)P(a[1]) = (uint32_t)(uintptr_t)&dd1;
     return 0;
@@ -865,13 +1018,21 @@ static uint32_t x_create(const uint32_t *a) {
 static uint32_t x_enum_ex(const uint32_t *a) {
     typedef BOOL (__stdcall *cb_t)(GUID *, char *, char *, void *, HMONITOR);
     static char desc[] = "Primary Display Driver", name[] = "display";
+#ifdef RT_PORT
+    (void)sizeof(cb_t); GCB(a[0], 0, lo_copy(desc, sizeof desc), lo_copy(name, sizeof name), a[1], 0);
+#else
     ((cb_t)P(a[0]))(NULL, desc, name, P(a[1]), NULL);
+#endif
     return 0;
 }
 static uint32_t x_enum(const uint32_t *a) {
     typedef BOOL (__stdcall *cb_t)(GUID *, char *, char *, void *);
     static char desc[] = "Primary Display Driver", name[] = "display";
+#ifdef RT_PORT
+    (void)sizeof(cb_t); GCB(a[0], 0, lo_copy(desc, sizeof desc), lo_copy(name, sizeof name), a[1]);
+#else
     ((cb_t)P(a[0]))(NULL, desc, name, P(a[1]));
+#endif
     return 0;
 }
 
@@ -884,7 +1045,7 @@ uint32_t vk_proc(const char *name) {
 
 int vk_dispatch(uint32_t target, const uint32_t *args, uint32_t *ret, uint32_t *popped) {
     uint32_t i = target - (uint32_t)(uintptr_t)tramp;
-    if (i >= sizeof tramp) return 0;
+    if (i >= TRAMP_SIZE) return 0;
     int iface = (int)(i / 64), slot = (int)(i % 64);
     meth m = handlers[iface][slot];
     *ret = m ? m(args) : unimpl(iface, slot);
@@ -898,7 +1059,13 @@ void vk_init(void) {
     g_vk = !(e && (!strcmp(e, "ddraw") || !strcmp(e, "directdraw")));   /* Vulkan unless TROPICO_RENDERER=ddraw */
     if (!g_vk) return;
     g_ps = 0;                       /* present.c's DirectDraw scaling is not needed */
+#ifdef RT_PORT
+    tramp = (uint8_t *)(uintptr_t)rt_tramp_region(TRAMP_SIZE);    /* never touched: only its addresses */
+    vtbl = lo_calloc(I_N, sizeof *vtbl);
+    dd7p = lo_calloc(1, sizeof(obj)); dd1p = lo_calloc(1, sizeof(obj)); d3dp = lo_calloc(1, sizeof(obj));
+#else
     memset(tramp, 0xcc, sizeof tramp);
+#endif
     for (int f = 0; f < I_N; f++)
         for (int s = 0; s < 64; s++) vtbl[f][s] = s < nslots[f] ? (uint32_t)(uintptr_t)&tramp[f * 64 + s] : 0;
     for (int f = I_DD; f < I_N; f++) { set(f, 4, m_addref); set(f, 8, m_release); }

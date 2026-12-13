@@ -3,7 +3,9 @@
 (optionally) a C toolchain. No file made from the game goes in: no export, generated C,
 objects, DLL or host EXE. Every copied file is scanned for pieces of the game's code and data
 (32-byte samples of each section of the user's Tropico.EXE) before the folder is accepted.
-usage: make_release.py OUTDIR [--toolchain LLVM_MINGW_DIR] [--exe TROPICO.EXE]"""
+usage: make_release.py OUTDIR [--toolchain LLVM_MINGW_DIR] [--exe TROPICO.EXE] [--android-test]
+--android-test makes the separate Android test release: the same launcher plus the Android port's
+sources and tools, marked so the launcher does not update it to a main release."""
 import argparse, glob, os, shutil, struct, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -15,6 +17,8 @@ ap.add_argument('--wheel', action='append', default=[], help='wheels to put in t
 ap.add_argument('--tk-from', help='a full Python install of the same version: its tkinter goes into the bundle '
                                   '(the embeddable Python has none; the launcher window needs it)')
 ap.add_argument('--zip', help='also pack the folder into this zip (the file to upload)')
+ap.add_argument('--android-test', action='store_true',
+                help='the Android test release: adds the Android sources and tools, no launcher updates')
 ap.add_argument('--exe', default=os.path.join(os.environ.get('TROPICO_DIR', r'E:\steam\steamapps\common\Tropico'), 'Tropico.EXE'),
                 help='the game EXE, only to scan the release for pieces of it')
 a = ap.parse_args()
@@ -35,6 +39,10 @@ for p in glob.glob(os.path.join(ROOT, 'runtime', '**', '*'), recursive=True):
 for p in glob.glob(os.path.join(ROOT, 'third_party', '**', '*'), recursive=True):
     if os.path.isfile(p): cp(p, os.path.relpath(p, ROOT))
 for t in TOOLS: cp(os.path.join(ROOT, 'tools', t), os.path.join('tools', t))
+if a.android_test:
+    for t in ('build_port.py', 'apk.py'): cp(os.path.join(ROOT, 'tools', t), os.path.join('tools', t))
+    for p in glob.glob(os.path.join(ROOT, 'android', '**', '*'), recursive=True):
+        if os.path.isfile(p): cp(p, os.path.relpath(p, ROOT))
 cp(os.path.join(ROOT, 'tools', 'recipe', 'tropico.recipe'), os.path.join('tools', 'recipe', 'tropico.recipe'))
 for f in ('overrides.txt', 'hooks.txt'): cp(os.path.join(ROOT, f), f)
 for p in glob.glob(os.path.join(ROOT, 'docs', '*.md')): cp(p, os.path.relpath(p, ROOT))
@@ -82,6 +90,42 @@ Source code: the Tropico1Recomp repository on GitHub.
 Not affiliated with, or endorsed by, the makers or publishers of Tropico.
 See NOTICES.txt for the licences of the bundled tools.
 ''')
+if a.android_test:
+    with open(os.path.join(out, 'README.txt'), 'a', newline='\r\n') as f:
+        f.write('''
+ANDROID TEST RELEASE
+====================
+
+This is a test release of the Android version, separate from the main releases. It does not
+update itself; get the next test release from whoever gave you this one. Phones: ARM64
+(64-bit), Android 10 or newer, Vulkan. Nothing of the game is in this download: the phone app
+is built on your PC from your own copy of Tropico, like the Windows game.
+
+What you need on the PC, once:
+  - the Android SDK with: build-tools, a platform (android-34 or newer), platform-tools and the
+    NDK. The easiest way is Android Studio (its SDK Manager, "SDK Tools" tab: tick "NDK (Side
+    by side)"). The launcher finds it in %LOCALAPPDATA%\\Android\\Sdk or through ANDROID_HOME.
+  - a JDK 17 or newer (Android Studio brings one; also found through JAVA_HOME).
+  - on the phone: Developer options, USB debugging on; connect it by USB and allow this PC.
+
+Then:
+1. Start "Tropico Recomp.exe" and pick your Tropico folder as usual.
+2. Press "Android", then in its window: "Build APK" (a few minutes the first time), then with
+   the phone connected "Install on phone" and "Copy game files to phone".
+   No cable? "Open the APK folder", copy TropicoRecomp.apk to the phone and install it there;
+   copy your Tropico folder to the phone and use "Import game files..." in the phone app.
+3. On the phone open "Tropico Recomp" and press Play.
+
+Touch: tap to click, drag to move the map, pinch to zoom, two-finger tap or Back to cancel,
+long press for a right click. A building in hand follows your finger: tap to place it, tap with
+a second finger to turn it. Names: a text box with the current name opens above the keyboard.
+
+Please report what goes wrong with your phone's model and Android version; the phone app's
+"Log" button shows the log of the last game.
+''')
+    with open(os.path.join(out, 'android-test.txt'), 'w', newline='\r\n') as f:
+        f.write('Android test release: the launcher does not update this folder (tools/launcher.py).\n')
+    copied.append(os.path.join(out, 'android-test.txt'))
 if os.path.exists(os.path.join(out, 'README.txt')): copied.append(os.path.join(out, 'README.txt'))
 if a.toolchain:
     # llvm-mingw holds four targets; only i686 (32-bit Windows) is used

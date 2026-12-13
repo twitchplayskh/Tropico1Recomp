@@ -10,11 +10,16 @@ Nothing of the original game is shipped. The launcher
   4. writes game\\tropico_recomp.cfg (game_dir=...) and starts game\\Tropico_recomp.exe.
 The game folder itself is only read.
 
-usage: launcher.py                     window
-       launcher.py --game DIR [--build] [--play] [--rebuild]     no window"""
-import argparse, glob, hashlib, json, os, subprocess, sys, threading
+The Android build (docs/android.md) is made here too: the same game code compiled for ARM64 phones
+(tools/build_port.py) and packed with the phone's launcher as an APK (tools/apk.py), which can be
+installed and given the game files over USB (adb).
 
-VERSION = '1.5.0'   # this release; the launcher offers any newer GitHub release (tools/updater.py)
+usage: launcher.py                     window
+       launcher.py --game DIR [--build] [--play] [--rebuild]     no window
+       launcher.py --game DIR --android [--install] [--push]     the APK; install it, copy the game files"""
+import argparse, glob, hashlib, json, os, shutil, subprocess, sys, threading
+
+VERSION = '1.6.0'   # this release; the launcher offers any newer GitHub release (tools/updater.py)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECIPE = os.path.join(ROOT, 'tools', 'recipe', 'tropico.recipe')
@@ -125,6 +130,80 @@ def play(d):
     with open(os.path.join(OUT, 'tropico_recomp.cfg'), 'w') as f: f.write(f'game_dir={d}\n')
     subprocess.Popen([os.path.join(OUT, 'Tropico_recomp.exe')], cwd=OUT)
 
+# ---------------------------------------------------------------- Android
+ANDROID_PKG = 'org.tropicorecomp.port'
+APK = os.path.join(ROOT, 'build', 'android', 'TropicoRecomp.apk')
+
+def android_sdk():
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    import apk
+    return apk.find_sdk(None)
+
+def adb_path():
+    sdk = android_sdk()
+    p = os.path.join(sdk, 'platform-tools', 'adb.exe') if sdk else None
+    return p if p and os.path.exists(p) else shutil.which('adb')
+
+def run_logged(cmd, log):
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=ROOT,
+                         env=dict(os.environ, PYTHONUNBUFFERED='1'), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    for line in p.stdout: log(line)
+    return p.wait() == 0
+
+def console_python():
+    py = sys.executable
+    if os.path.basename(py).lower() == 'pythonw.exe' and os.path.exists(os.path.join(os.path.dirname(py), 'python.exe')):
+        py = os.path.join(os.path.dirname(py), 'python.exe')
+    return py
+
+def build_android(d, log):
+    """the APK for phones (ARM64): lift the game's code, compile it with the NDK, pack it"""
+    if not android_sdk():
+        log('Android SDK not found: install the Android SDK and NDK (docs/android.md) or set ANDROID_HOME\n'); return False
+    log('android: compiling the game for ARM64 phones (a few minutes the first time)\n')
+    py = console_python()
+    if not run_logged([py, '-u', os.path.join(ROOT, 'tools', 'build_port.py'), '--target', 'android', '--game', d], log):
+        log('android build failed\n'); return False
+    if not run_logged([py, '-u', os.path.join(ROOT, 'tools', 'apk.py')], log):
+        log('android build failed\n'); return False
+    log('android build finished\n')
+    return True
+
+def adb_devices():
+    adb = adb_path()
+    if not adb: return None, []
+    try:
+        out = subprocess.run([adb, 'devices'], capture_output=True, text=True, timeout=15,
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+    except Exception:
+        return adb, []
+    return adb, [l.split()[0] for l in out.splitlines()[1:] if l.strip().endswith('device')]
+
+def android_install(log):
+    adb, devs = adb_devices()
+    if not adb: log('adb not found (Android SDK platform-tools)\n'); return False
+    if not devs: log('no phone found: connect it by USB with USB debugging on, and allow this PC on the phone\n'); return False
+    if not os.path.exists(APK): log('no APK yet: build it first\n'); return False
+    log(f'android: installing on {devs[0]}\n')
+    return run_logged([adb, '-s', devs[0], 'install', '-r', APK], log)
+
+def android_push(d, log):
+    """the game files into the app's folder on the phone (what its Import does from the phone's storage)"""
+    adb, devs = adb_devices()
+    if not adb or not devs: log('no phone found: connect it by USB with USB debugging on\n'); return False
+    dst = f'/sdcard/Android/data/{ANDROID_PKG}/files/game'
+    run_logged([adb, '-s', devs[0], 'shell', 'mkdir', '-p', dst], log)
+    # the game's folders and its EXE; not the PC build's own output (out)
+    items = [n for n in sorted(os.listdir(d))
+             if (os.path.isdir(os.path.join(d, n)) and n.lower() != 'out') or n.lower() == 'tropico.exe']
+    for i, n in enumerate(items):
+        log(f'android: copying {n} ({i + 1}/{len(items)})\n')
+        if not run_logged([adb, '-s', devs[0], 'push', os.path.join(d, n), dst + '/'], log): return False
+    # adb's files belong to its own user and their folders are closed to others: open them to the app
+    run_logged([adb, '-s', devs[0], 'shell', 'chmod', '-R', 'a+rwX', dst], log)
+    log('android: game files copied\n')
+    return True
+
 # ---------------------------------------------------------------- window
 def progress_of(line):
     """(fraction 0..1, phase text) for a line of build output, or None"""
@@ -140,6 +219,11 @@ def progress_of(line):
     if m: return 0.60 + 0.35 * int(m.group(1)) / int(m.group(2)), 'Compiling'
     if line.startswith('linked'): return 0.97, 'Finishing'
     if line.startswith('build finished'): return 1.0, 'Ready'
+    if line.startswith('android: '): return None if 'copying' in line else (0.02, line[9:].strip().capitalize())
+    if line.startswith('lifted code ready'): return 0.30, 'Compiling for Android'
+    if line.startswith('apk '): return 0.98, 'Packing the APK'
+    if line.startswith('android build finished'): return 1.0, 'APK ready: build\\android\\TropicoRecomp.apk'
+    if line.startswith('android build failed'): return 0.0, 'The Android build failed. Show details for what went wrong.'
     return None
 
 def gui():
@@ -242,6 +326,7 @@ def gui():
               'is only read; the build goes into this folder.', style='Muted.TLabel', justify='left').pack(side='left')
     bmain = ttk.Button(bottom, text='Play', style='Accent.TButton'); bmain.pack(side='right')
     brebuild = ttk.Button(bottom, text='Rebuild', style='Ghost.TButton'); brebuild.pack(side='right', padx=(0, int(10 * sc)))
+    bandroid = ttk.Button(bottom, text='Android', style='Ghost.TButton'); bandroid.pack(side='right', padx=(0, int(10 * sc)))
 
     busy = [False]
     def put(t):
@@ -263,6 +348,7 @@ def gui():
         st_ = 'disabled' if busy[0] else 'normal'
         bmain.configure(text='Play' if built else 'Build & Play', state=st_ if ok else 'disabled')
         brebuild.configure(state=st_ if built else 'disabled')
+        bandroid.configure(state=st_ if ok else 'disabled')
         bbrowse.configure(state=st_)
         if ok: s['game_dir'] = d; save_settings(s)
     def start_build(rebuild, then_play):
@@ -281,6 +367,47 @@ def gui():
         if is_built(d): play(d); root.destroy()
         else: start_build(False, True)
     bmain.configure(command=main_action)
+
+    # ------------------------------------------------------------ Android
+    def android_task(steps):
+        busy[0] = True; refresh()
+        pbar['value'] = 0; phase.set('Starting')
+        pbar.pack(fill='x', pady=(int(8 * sc), int(4 * sc))); blink.pack(anchor='w')
+        def run():
+            d = game.get().strip()
+            for st_ in steps:
+                if not st_(d): break
+            root.after(0, lambda: (busy.__setitem__(0, False), refresh()))
+        threading.Thread(target=run, daemon=True).start()
+    def android_dialog():
+        dlg = tk.Toplevel(root); dlg.title('Android'); dlg.configure(bg=BG); dlg.transient(root); dlg.resizable(False, False)
+        if os.path.exists(ico): dlg.iconbitmap(ico)
+        fr = ttk.Frame(dlg, padding=int(24 * sc)); fr.pack(fill='both', expand=True)
+        ttk.Label(fr, text='Android', style='Title.TLabel').pack(anchor='w')
+        sdk = android_sdk()
+        built_apk = os.path.exists(APK)
+        adb, devs = adb_devices()
+        info = ('The game compiled for ARM64 phones (Android 10 or newer, Vulkan 1.3), with touch controls, '
+                'and the phone launcher, as one APK. Hardware rendering only.\n\n'
+                + (f'Android SDK: {sdk}\n' if sdk else 'Android SDK: not found (set ANDROID_HOME; docs/android.md)\n')
+                + (f'APK: {APK}\n' if built_apk else 'APK: not built yet\n')
+                + (f'Phone: {devs[0]} (USB)' if devs else 'Phone: none connected (USB debugging)'))
+        ttk.Label(fr, text=info, style='Sub.TLabel', justify='left', wraplength=int(520 * sc)).pack(anchor='w', pady=(int(10 * sc), int(18 * sc)))
+        brow = ttk.Frame(fr); brow.pack(fill='x')
+        def go(steps): dlg.destroy(); android_task(steps)
+        ttk.Button(brow, text='Build APK', style='Accent.TButton', state='normal' if sdk else 'disabled',
+                   command=lambda: go([lambda d: build_android(d, put)])).pack(side='left')
+        ttk.Button(brow, text='Install on phone', style='Ghost.TButton', state='normal' if built_apk and devs else 'disabled',
+                   command=lambda: go([lambda d: android_install(put)])).pack(side='left', padx=(int(10 * sc), 0))
+        ttk.Button(brow, text='Copy game files to phone', style='Ghost.TButton', state='normal' if devs else 'disabled',
+                   command=lambda: go([lambda d: android_push(d, put)])).pack(side='left', padx=(int(10 * sc), 0))
+        ttk.Button(fr, text='Open the APK folder', style='Link.TButton',
+                   command=lambda: os.startfile(os.path.dirname(APK)) if os.path.isdir(os.path.dirname(APK)) else None).pack(anchor='w', pady=(int(14 * sc), 0))
+        dlg.update_idletasks()
+        dlg.geometry(f'+{root.winfo_rootx() + (root.winfo_width() - dlg.winfo_width()) // 2}'
+                     f'+{root.winfo_rooty() + (root.winfo_height() - dlg.winfo_height()) // 3}')
+        dlg.grab_set(); dlg.focus_set()
+    bandroid.configure(command=android_dialog)
     brebuild.configure(command=lambda: start_build(True, False))
     ent.bind('<FocusOut>', lambda e: refresh()); ent.bind('<Return>', lambda e: refresh())
     refresh()
@@ -412,7 +539,8 @@ def gui():
         except Exception:
             pass   # offline, rate-limited, GitHub down: try again next start
     sys.path.insert(0, os.path.join(ROOT, 'tools'))
-    if is_release() and not os.environ.get('TROPICO_NO_UPDATE'):
+    # an Android test release (android-test.txt) is not updated: the main releases lack its Android files
+    if is_release() and not os.environ.get('TROPICO_NO_UPDATE') and not os.path.exists(os.path.join(ROOT, 'android-test.txt')):
         import updater
         if updater.applying(ROOT):   # started again while an update is being installed
             root.destroy()
@@ -436,11 +564,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--game'); ap.add_argument('--build', action='store_true')
     ap.add_argument('--rebuild', action='store_true'); ap.add_argument('--play', action='store_true')
+    ap.add_argument('--android', action='store_true', help='build the APK for phones')
+    ap.add_argument('--install', action='store_true', help='with --android: install it on the phone (USB)')
+    ap.add_argument('--push', action='store_true', help='with --android: copy the game files to the phone (USB)')
     a = ap.parse_args()
     if not a.game: return gui()
     d = os.path.abspath(a.game)
     ok, msg = check_game(d); print(msg)
     if not ok: sys.exit(1)
+    if a.android or a.install or a.push:
+        out = lambda t: print(t, end='')
+        if a.android and not build_android(d, out): sys.exit(1)
+        if a.install and not android_install(out): sys.exit(1)
+        if a.push and not android_push(d, out): sys.exit(1)
+        return
     if (a.build or a.rebuild) and (a.rebuild or not is_built(d)):
         if not build(d, lambda t: print(t, end=''), a.rebuild): sys.exit(1)
     if a.play:

@@ -24,7 +24,9 @@ void ui_frame_boundary(void);   /* uiscale.c */
 #include "verify.h"
 #include "vsync.h"
 #include "framestat.h"
+#if defined(__i386__) || defined(__x86_64__) || defined(RT_PORT)
 #include <immintrin.h>
+#endif
 #include "lifted_decls.h"
 
 /* per-kernel cycle/pixel accounting (profile builds only) */
@@ -117,6 +119,7 @@ enum { X0 = 0x61406c, Y0 = 0x614074, U0 = 0x614614, V0 = 0x6145c4,
  * texel and palette lookups are then plain scalar loads. On Zen 3 this beats AVX2 gathers
  * (vpgatherdd is slow there) and the plain scalar loop (32-bit x86 runs out of registers).
  * tools/bench/raster_bench.c measures the variants. */
+#if (defined(__i386__) || defined(__x86_64__)) && !defined(RT_PORT)
 typedef struct { __m256i U, V, LL, dU8, dV8, dL8, MH, M; __m128i SH; } hyb_t;
 static inline void hyb_init(hyb_t *h, int32_t u, int32_t v, int32_t L, int32_t du, int32_t dv, int32_t dl,
                             int32_t m, int32_t sh) {
@@ -135,6 +138,29 @@ static inline void hyb_next(hyb_t *h, uint32_t ix[8], uint32_t rw[8]) {
     if (rw) _mm256_storeu_si256((__m256i *)rw, _mm256_and_si256(_mm256_srai_epi32(h->LL, 8), _mm256_set1_epi32(~0xff)));
     h->U = _mm256_add_epi32(h->U, h->dU8); h->V = _mm256_add_epi32(h->V, h->dV8); h->LL = _mm256_add_epi32(h->LL, h->dL8);
 }
+#else
+/* the same arithmetic with portable vector types (ARM64: NEON) */
+typedef uint32_t hv8u __attribute__((vector_size(32)));
+typedef int32_t hv8s __attribute__((vector_size(32)));
+typedef struct { hv8u U, V, LL, dU8, dV8, dL8, MH, M; int SH; } hyb_t;
+static inline void hyb_init(hyb_t *h, int32_t u, int32_t v, int32_t L, int32_t du, int32_t dv, int32_t dl,
+                            int32_t m, int32_t sh) {
+    const hv8u step = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    h->U = (uint32_t)u + step * (uint32_t)du;
+    h->V = (uint32_t)v + step * (uint32_t)dv;
+    h->LL = (uint32_t)L + step * (uint32_t)dl;
+    h->dU8 = (hv8u){0} + (uint32_t)du * 8; h->dV8 = (hv8u){0} + (uint32_t)dv * 8; h->dL8 = (hv8u){0} + (uint32_t)dl * 8;
+    h->MH = (hv8u){0} + (uint32_t)(m >> 16); h->M = (hv8u){0} + (uint32_t)m; h->SH = sh > 31 ? 31 : sh;
+}
+static inline void hyb_next(hyb_t *h, uint32_t ix[8], uint32_t rw[8]) {
+    hv8u a = (hv8u)((hv8s)h->U >> 16) & h->MH;
+    hv8u b = (hv8u)((hv8s)(h->V & h->M) >> h->SH);
+    hv8u r = a + b;
+    memcpy(ix, &r, 32);
+    if (rw) { hv8u w = (hv8u)((hv8s)h->LL >> 8) & ~0xffu; memcpy(rw, &w, 32); }
+    h->U += h->dU8; h->V += h->dV8; h->LL += h->dL8;
+}
+#endif
 static inline uint16_t ld16(uint32_t a) { uint16_t c; memcpy(&c, (const void *)(uintptr_t)a, 2); return c; }
 static inline void st16(uint32_t a, uint16_t c) { memcpy((void *)(uintptr_t)a, &c, 2); }
 

@@ -17,6 +17,13 @@ void rt_log(const char *fmt, ...);
 void rt_fatal(const char *fmt, ...) __attribute__((noreturn));
 void rt_prof_dump(void);
 const char *rt_out_path(const char *name);
+/* a C string the game may read: in the port build host data is above 4 GB, so it gets a copy
+ * in the low arena (one per distinct text, kept) */
+#ifdef RT_PORT
+uint32_t rt_guest_str(const char *s);
+#else
+#define rt_guest_str(s) ((uint32_t)(uintptr_t)(s))
+#endif
 int rt_is_lifted(uint32_t a);
 uint32_t rt_thunk_for(uint32_t guest);
 uint32_t rt_to_host_ptr(uint32_t v);

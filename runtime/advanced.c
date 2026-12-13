@@ -162,6 +162,7 @@ void hook_4390ef(rt_cpu *cpu) {
 /* The whole process is muted through its Windows audio session: Miles and Bink both play
  * into it, so music, sounds, dialogue and videos all go quiet at once. ole32 is loaded at
  * run time; the build links no COM library. */
+#ifndef RT_PORT
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 
@@ -198,6 +199,11 @@ static int set_mute(int mute) {
     return ok;
 }
 
+#else
+void port_audio_mute(int mute);   /* miles.c: the port's mixer */
+static int set_mute(int mute) { port_audio_mute(mute); return 1; }
+#endif
+
 /* called from the message loop (hle_PeekMessageA) about ten times a second, and at once
  * when an option changes (force) */
 static int muted = -1;    /* -1: not set by us yet */
@@ -208,10 +214,15 @@ void adv_tick(int force) {
     DWORD now = GetTickCount();
     if (!force && now - last < 100) return;
     last = now;
+#ifdef RT_PORT
+    int plat_focused(void);
+    int want = adv_on(ADV_MUTE_BACKGROUND) && !plat_focused();
+#else
     HWND fg = GetForegroundWindow();
     DWORD pid = 0;
     if (fg) GetWindowThreadProcessId(fg, &pid);
     int want = adv_on(ADV_MUTE_BACKGROUND) && pid != GetCurrentProcessId();
+#endif
     if (muted < 0 && !adv_on(ADV_MUTE_BACKGROUND)) { muted = 0; return; }   /* off: leave the mixer alone */
     if (want != muted) {
         static int registered;
@@ -245,4 +256,15 @@ void hook_51ee9f(rt_cpu *cpu) {
     uint32_t u = (uint32_t)ms * 1350u * 3u / 4u + carry, k = u / 1000u;
     carry = u % 1000u;
     W32(cpu->ESP + 8, (4u * k + 2u) / 3u);
+}
+
+/* 0x503760: the game's text entry starts (ECX the text box: +0x8a its text, +0x82 the most
+ * characters). The Android build shows the phone's keyboard with that text (port/touch.c). */
+void (*g_text_entry_fn)(const char *text, int max);
+void hook_503760(rt_cpu *cpu) {
+    if (!g_text_entry_fn) return;
+    uint32_t box = cpu->ECX, t = box ? M32(box + 0x8a) : 0;
+    char s[256] = "";
+    for (int i = 0; t && i < 255; i++) { s[i] = (char)M8(t + (uint32_t)i); if (!s[i]) break; }
+    g_text_entry_fn(s, box ? (int)M32(box + 0x82) : 255);
 }

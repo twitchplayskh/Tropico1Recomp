@@ -45,7 +45,7 @@ static const res_t base_tab[] = {
     { 2560, 1440, "16" }, { 3440, 1440, "16" }, { 2048, 1536, "16" }, { 2560, 1600, "16" },
     { 2560, 1920, "16" }, { 2880, 2160, "16" }, { 3840, 2160, "16" },
 };
-enum { NBASE = sizeof base_tab / sizeof base_tab[0], NRES = NBASE + 1, NSLOT = 5 };
+enum { NBASE = sizeof base_tab / sizeof base_tab[0], NRES = NBASE + 2, NSLOT = 5 };
 static res_t res_tab[NRES];
 static int nres;
 static int orig_res[NSLOT];   /* what the slots hold in the original */
@@ -56,13 +56,21 @@ static void res_init(void) {
     if (nres) return;
     screen_size(&desk_w, &desk_h);
     for (int i = 0; i < NBASE; i++) res_tab[nres++] = base_tab[i];
-    int have = 0;
-    for (int i = 0; i < nres; i++) have |= res_tab[i].w == desk_w && res_tab[i].h == desk_h;
-    if (!have && desk_w >= 640 && desk_h >= 480 && desk_w * 3 >= desk_h * 4) {
-        res_t e = { desk_w, desk_h, desk_h < 900 ? "10" : "16" };
-        int i = nres++;
-        while (i > 0 && (res_tab[i - 1].h > e.h || (res_tab[i - 1].h == e.h && res_tab[i - 1].w > e.w))) { res_tab[i] = res_tab[i - 1]; i--; }
-        res_tab[i] = e;
+    /* the desktop's own size, and a size TROPICO_RES asks for (the Android launcher's render
+     * resolution: a fraction of the phone's screen), when the table lacks them */
+    int ew = 0, eh = 0;
+    const char *env = getenv("TROPICO_RES");
+    if (!env || sscanf(env, "%dx%d", &ew, &eh) != 2) ew = eh = 0;
+    for (int k = 0; k < 2; k++) {
+        int w = k ? ew : desk_w, h = k ? eh : desk_h;
+        int have = 0;
+        for (int i = 0; i < nres; i++) have |= res_tab[i].w == w && res_tab[i].h == h;
+        if (!have && nres < NRES && w >= 640 && h >= 480 && w * 3 >= h * 4) {
+            res_t e = { w, h, h < 900 ? "10" : "16" };
+            int i = nres++;
+            while (i > 0 && (res_tab[i - 1].h > e.h || (res_tab[i - 1].h == e.h && res_tab[i - 1].w > e.w))) { res_tab[i] = res_tab[i - 1]; i--; }
+            res_tab[i] = e;
+        }
     }
     static const int ow[NSLOT] = { 640, 800, 1024, 1280, 1600 }, oh[NSLOT] = { 480, 600, 768, 1024, 1200 };
     for (int k = 0; k < NSLOT; k++)
@@ -225,6 +233,11 @@ static int slot_for(int r, int i, int n, int cur, int dir);
  * into the configured slot before anything uses it. */
 void hook_43907d(rt_cpu *cpu) {
     (void)cpu;
+#ifdef RT_PORT
+    /* the Android build is hardware 3D only: config +0x10 is the 3D mode the game copies into its
+     * flag [0x5a0f8c] (the settings' radio buttons write both) */
+    if (CFG) { W32(CFG + 0x10, 1); W32(0x5a0f8c, 1); }
+#endif
     snapshot();
     res_view_full(ui_setting() < 0.999);
     int r = load_choice();
@@ -611,9 +624,10 @@ static void scale_sprite(uint32_t s, uint32_t L, double f) {
  * from +0x25, and freeing one, 0x4f9360, clears [sprite+0x11] through that). When the
  * sprite's pixels change size the texture is stale: detach it, so the engine makes a new
  * one, and let the old tiles age out of its cache, pointing their back-pointer at a dummy. */
-static uint32_t tex_dummy[8];
+static uint32_t *tex_dummy;   /* guest-addressable: calloc is the low arena in the port build */
 static void detach_texture(uint32_t s) {
     uint32_t t = M32(s + 0x11);
+    if (!tex_dummy) tex_dummy = calloc(8, 4);
     if (!t || !M32(0x5a0f8c)) return;
     for (int n = 0; t && n < 4096; t = M32(t + 0x14), n++)
         if (M32(t + 0x25) == s) W32(t + 0x25, (uint32_t)(uintptr_t)tex_dummy);

@@ -48,6 +48,12 @@ void ps_set_fit(int game_w, int game_h, int client_w, int client_h) {
     compute_fit();
     ps_active = client_w != game_w || client_h != game_h;
 }
+/* the same with the rectangle given (Integer Scaling may not fill the window) */
+void ps_set_fit_rect(int game_w, int game_h, int client_w, int client_h, int x, int y, int w, int h) {
+    gw = game_w; gh = game_h; sw_ = client_w; sh_ = client_h;
+    fit.left = x; fit.top = y; fit.right = x + w; fit.bottom = y + h;
+    ps_active = client_w != game_w || client_h != game_h;
+}
 
 static int display_has_mode(int w, int h) {
     DEVMODEA dm; memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm;
@@ -103,7 +109,8 @@ static void fill_bars(uint32_t prim, uint32_t blt) {
             ((blt_fn)(uintptr_t)blt)((void *)(uintptr_t)prim, &bars[i], NULL, NULL, 0x400 | 0x1000000, fx);
 }
 
-static RECT dst_rect;
+static RECT *dst_rect_p;   /* handed to the game's Blt: guest-addressable (calloc is the low arena in the port build) */
+#define dst_rect (*dst_rect_p)
 
 /* video-memory copy of the game frame, same size and pixel format as the primary */
 static uint32_t stage, stage_dd;
@@ -164,6 +171,7 @@ int ps_before(uint32_t target, uint32_t *args, uint32_t *res) {
         sr.left = sr.left > 2 ? sr.left - 2 : 0; sr.top = sr.top > 2 ? sr.top - 2 : 0;
         sr.right = sr.right + 2 < gw ? sr.right + 2 : gw; sr.bottom = sr.bottom + 2 < gh ? sr.bottom + 2 : gh;
     }
+    if (!dst_rect_p) dst_rect_p = calloc(1, sizeof *dst_rect_p);
     dst_rect.left = fit.left + (int)((int64_t)sr.left * dw / gw);
     dst_rect.right = fit.left + (int)((int64_t)sr.right * dw / gw);
     dst_rect.top = fit.top + (int)((int64_t)sr.top * dh / gh);

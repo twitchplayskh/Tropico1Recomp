@@ -10,3 +10,7 @@ void vsync_sleep(uint32_t ms);
 int vsync_enabled(void);
 void vsync_set(int on);
 int vsync_present_fifo(void);
+int video_int_scale(void);
+int video_sharpen(void);
+void video_set_int_scale(int on);
+void video_set_sharpen(int on);
